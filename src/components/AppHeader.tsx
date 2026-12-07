@@ -25,7 +25,7 @@ export function AppHeader({ profile, route, onNavigate, onLogout }: AppHeaderPro
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="shrink-0 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-extrabold tracking-wider">
-            IN-EX
+            INEX
           </span>
           <span className="hidden text-sm font-extrabold whitespace-nowrap sm:inline">현장실측</span>
           <div className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-2 py-1 text-[11px]">

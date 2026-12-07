@@ -1,4 +1,4 @@
--- IN-EX 현장실측 통합 스키마 · 권한 · RPC
+-- INEX 현장실측 통합 스키마 · 권한 · RPC
 -- Supabase SQL Editor에 전체를 붙여넣어 실행합니다. 여러 번 실행해도 안전하며 기존 데이터는 지우지 않습니다.
 -- 기존 RLS 정책(무한 재귀 오류 42P17 포함)은 모두 제거하고 아래 정책으로 교체합니다.
 
@@ -12,7 +12,7 @@ create table if not exists public.organizations (
   created_at timestamptz not null default now()
 );
 insert into public.organizations (id, name)
-values ('00000000-0000-0000-0000-000000000001', '인익스(IN-EX)')
+values ('00000000-0000-0000-0000-000000000001', '인익스(INEX)')
 on conflict (id) do nothing;
 
 alter table public.profiles add column if not exists org_id uuid not null

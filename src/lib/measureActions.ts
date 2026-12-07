@@ -1,7 +1,9 @@
-import { addPhotos, deleteMeasurements, insertRows, localDb, patchRow } from './offlineDb.ts'
-import { newPhoto, photoFileName } from './photo.ts'
+import { addPhotos, deleteMeasurements, deleteUnitRows, insertRows, localDb, patchRow } from './offlineDb.ts'
+import { newPhoto, photoFileName, safeNamePart } from './photo.ts'
 import { normalizeName, sameName } from './siteModel.ts'
-import { showUndo } from './toast.ts'
+import { syncNow } from './sync.ts'
+import { dismissUndo, showUndo } from './toast.ts'
+import { newNamesOnly } from '../utils/unitNames.ts'
 import type { DraftItem, Measurement, Photo, Site, Unit } from '../types/measure.ts'
 import type { Profile } from '../types/profile.ts'
 
@@ -15,16 +17,65 @@ export async function ensureUnit(siteId: string, rawName: string): Promise<{ uni
   const units = await siteUnits(siteId)
   const existing = units.find((u) => sameName(u.name, name))
   if (existing) return { unit: existing, created: false }
-  const unit: Unit = {
-    id: crypto.randomUUID(),
-    site_id: siteId,
-    name,
-    status: '진행중',
-    sort_order: Math.max(-1, ...units.map((u) => u.sort_order)) + 1,
-    created_at: new Date().toISOString(),
-  }
+  const [unit] = newUnits(siteId, [name], nextSortOrder(units))
   await insertRows('units', [unit])
   return { unit, created: true }
+}
+
+const nextSortOrder = (units: Unit[]) => Math.max(-1, ...units.map((u) => u.sort_order)) + 1
+
+export function newUnits(siteId: string, names: string[], firstOrder = 0): Unit[] {
+  const created_at = new Date().toISOString()
+  return names.map((name, i) => ({ id: crypto.randomUUID(), site_id: siteId, name, status: '진행중', sort_order: firstOrder + i, created_at }))
+}
+
+/** 이미 있는 호수는 건너뛰고 추가한 세대 수를 돌려준다 */
+export async function addUnits(siteId: string, names: string[]): Promise<number> {
+  const units = await siteUnits(siteId)
+  const added = newNamesOnly(names, units.map((u) => u.name))
+  if (added.length) await insertRows('units', newUnits(siteId, added, nextSortOrder(units)))
+  return added.length
+}
+
+/** 실측·사진은 호수 id에 연결되어 있어 이름만 바뀐다. ZIP에 쓰이는 사진 파일명은 새 이름으로 맞춘다. */
+export async function renameUnit(unit: Unit, rawName: string): Promise<string> {
+  const name = normalizeName(rawName)
+  if (!name) throw new Error('호수명을 입력해 주세요.')
+  const units = await siteUnits(unit.site_id)
+  if (units.some((u) => u.id !== unit.id && sameName(u.name, name))) throw new Error(`'${name}'는 이미 등록된 호수입니다.`)
+  if (name === unit.name) return name
+  // 중복으로 거부된 이전 이름 변경이 큐에 남아 새 변경을 막지 않게 한다
+  await localDb().syncQueue.where('rowId').equals(unit.id).and((e) => e.kind === 'patch' && 'name' in e.payload).delete()
+  await patchRow('units', unit.id, { name })
+  for (const photo of await localDb().photos.where('unit_id').equals(unit.id).toArray()) {
+    const file_name = photo.file_name.replace(`_${safeNamePart(unit.name)}_`, () => `_${safeNamePart(name)}_`)
+    if (file_name !== photo.file_name) await patchRow('photos', photo.id, { file_name })
+  }
+  return name
+}
+
+const REFRESH_WAIT_MS = 3000
+
+/** 확인을 받고 호수를 삭제한다. 취소하면 false. */
+export async function confirmDeleteUnit(unit: Unit): Promise<boolean> {
+  // 다른 실측자가 방금 넣은 항목까지 건수에 보이도록 서버 최신값을 먼저 받는다 (신호가 약하면 기다리지 않음)
+  await Promise.race([syncNow('full'), new Promise((resolve) => setTimeout(resolve, REFRESH_WAIT_MS))])
+  const db = localDb()
+  const units = await siteUnits(unit.site_id)
+  const current = units.find((u) => u.id === unit.id)
+  if (!current) throw new Error('이미 삭제되었거나 변경된 호수입니다.')
+  if (units.length <= 1) throw new Error('최소 1개 이상의 호수가 필요합니다.')
+  const rows = await db.measurements.where('unit_id').equals(unit.id).count()
+  const photos = await db.photos.where('unit_id').equals(unit.id).count()
+  const message = rows
+    ? `${current.name}의 실측 항목 ${rows}건과 사진이 모두 삭제됩니다. 삭제하시겠습니까?`
+    : photos
+      ? `${current.name}의 사진 ${photos}장이 함께 삭제됩니다. 삭제하시겠습니까?`
+      : `${current.name}를 삭제하시겠습니까?`
+  if (!confirm(message)) return false
+  dismissUndo() // 지운 호수의 항목을 되살리는 되돌리기가 남지 않게 한다
+  await deleteUnitRows(current)
+  return true
 }
 
 function newRow(site: Site, unit: Unit, profile: Profile, item: DraftItem, order: number): Measurement {

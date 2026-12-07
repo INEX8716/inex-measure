@@ -1,12 +1,12 @@
-import { Camera, ChevronLeft, Image, Lock, Mic, Pin, PlusCircle, Send } from 'lucide-react'
+import { Camera, ChevronLeft, Image, Lock, Mic, Pencil, Pin, PlusCircle, Send, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { MultiSheet } from '../components/field/MultiSheet.tsx'
 import { SingleSheet } from '../components/field/SingleSheet.tsx'
-import { AddUnitModal, CopyUnitModal, SubmitModal } from '../components/field/UnitModals.tsx'
+import { AddUnitModal, CopyUnitModal, RenameUnitModal, SubmitModal } from '../components/field/UnitModals.tsx'
 import { VoiceModal } from '../components/field/VoiceModal.tsx'
 import { PhotoThumb } from '../components/PhotoMarkupModal.tsx'
 import { SiteModal } from '../components/SiteModal.tsx'
-import { addUnitPhoto } from '../lib/measureActions.ts'
+import { addUnitPhoto, confirmDeleteUnit } from '../lib/measureActions.ts'
 import { patchRow } from '../lib/offlineDb.ts'
 import { resizePhoto } from '../lib/photo.ts'
 import { changedOptions, outOfLimit, sameName, siteTotals, type SiteBundle, type UnitBundle } from '../lib/siteModel.ts'
@@ -18,6 +18,7 @@ import type { VoiceResult } from '../utils/voiceParser.ts'
 
 type Sheet =
   | { kind: 'voice' | 'manual' | 'options' | 'submit' | 'addUnit' | 'copyUnit' }
+  | { kind: 'renameUnit'; unit: UnitBundle }
   | { kind: 'edit'; rowId: string }
   | { kind: 'result'; result: VoiceResult }
 
@@ -32,6 +33,7 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
   const [unitName, setUnitName] = useState(() => localStorage.getItem(lastUnitKey(site.id)))
   const [sheet, setSheet] = useState<Sheet | null>(null)
   const [mineOnly, setMineOnly] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   const unit = units.find((u) => unitName && sameName(u.name, unitName)) ?? units[0] ?? null
   const lastUnitName = unit?.name ?? null
@@ -54,6 +56,20 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
       toast('세대 전체 사진이 첨부되었습니다. 썸네일을 눌러 마킹할 수 있습니다.', 'success')
     } catch (error) {
       toastError(error)
+    }
+  }
+
+  async function removeUnit(target: UnitBundle) {
+    setDeleting(true)
+    try {
+      if (!(await confirmDeleteUnit(target))) return
+      const next = units.find((u) => u.id !== target.id)
+      if (next) selectUnit(next.name)
+      toast(`'${target.name}'가 삭제되었습니다.`, 'success')
+    } catch (error) {
+      toastError(error)
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -140,6 +156,9 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
           mineOnly={mineOnly}
           canCopy={totals.totalRows > 0}
           onToggleMine={() => setMineOnly(!mineOnly)}
+          deleting={deleting}
+          onRename={() => setSheet({ kind: 'renameUnit', unit })}
+          onDelete={() => void removeUnit(unit)}
           onCopy={() => setSheet({ kind: 'copyUnit' })}
           onPhoto={(file) => void uploadUnitPhoto(file)}
         />
@@ -229,6 +248,8 @@ function FieldSheets({ sheet, bundle, unit, defaults, lastUnitName, profile, clo
       return <SubmitModal bundle={bundle} profile={profile} onClose={close} />
     case 'addUnit':
       return <AddUnitModal bundle={bundle} baseName={lastUnitName} onClose={close} onUnit={selectUnit} />
+    case 'renameUnit':
+      return <RenameUnitModal unit={sheet.unit} onClose={close} onUnit={selectUnit} />
     case 'copyUnit':
       return <CopyUnitModal bundle={bundle} profile={profile} currentName={lastUnitName} onClose={close} onUnit={selectUnit} />
     case 'voice':
@@ -285,12 +306,15 @@ type UnitBarProps = {
   locked: boolean
   mineOnly: boolean
   canCopy: boolean
+  deleting: boolean
+  onRename: () => void
+  onDelete: () => void
   onToggleMine: () => void
   onCopy: () => void
   onPhoto: (file: File | undefined) => void
 }
 
-function UnitBar({ unit, locked, mineOnly, canCopy, onToggleMine, onCopy, onPhoto }: UnitBarProps) {
+function UnitBar({ unit, locked, mineOnly, canCopy, deleting, onRename, onDelete, onToggleMine, onCopy, onPhoto }: UnitBarProps) {
   const photos = unit.photos.filter((p) => !p.measurement_id)
   const qty = unit.measurements.reduce((s, m) => s + m.quantity, 0)
   const chip = 'rounded-lg border px-2 py-1.5 text-[11px] font-extrabold whitespace-nowrap'
@@ -300,6 +324,16 @@ function UnitBar({ unit, locked, mineOnly, canCopy, onToggleMine, onCopy, onPhot
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-xs font-extrabold text-slate-900">{unit.name}</span>
           <span className="shrink-0 text-[11px] font-extrabold whitespace-nowrap text-indigo-700 tabular-nums">총 {qty}개</span>
+          {!locked ? (
+            <span className="flex shrink-0">
+              <button type="button" aria-label="호수명 수정" onClick={onRename} className="p-2 text-slate-600">
+                <Pencil className="h-4 w-4" />
+              </button>
+              <button type="button" aria-label="호수 삭제" disabled={deleting} onClick={onDelete} className="p-2 text-rose-600 disabled:opacity-40">
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </span>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <select

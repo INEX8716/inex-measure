@@ -19,7 +19,7 @@ export default defineConfig({
       registerType: 'prompt',
       injectRegister: false,
       manifest: {
-        name: 'IN-EX 현장실측',
+        name: 'INEX 현장실측',
         short_name: '현장실측',
         description: '인익스 방충망 현장 실측·접수',
         lang: 'ko',

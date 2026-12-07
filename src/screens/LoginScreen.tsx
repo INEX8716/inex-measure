@@ -28,7 +28,7 @@ export function LoginScreen() {
         <div className="space-y-1.5 bg-slate-950 p-6 text-center text-white">
           <div className="inline-flex items-center gap-2 rounded-full border border-indigo-500/40 bg-indigo-600/20 px-3 py-1 text-xs font-extrabold text-indigo-300">
             <ShieldCheck className="h-3.5 w-3.5" />
-            IN-EX 현장실측 통합 시스템
+            INEX 현장실측 통합 시스템
           </div>
           <h1 className="pt-1 text-xl font-extrabold tracking-tight">아이디 로그인</h1>
           <p className="text-xs text-slate-400">

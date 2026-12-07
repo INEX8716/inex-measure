@@ -1,4 +1,4 @@
--- public.profiles: login id, role, active flag for IN-EX accounts.
+-- public.profiles: login id, role, active flag for INEX accounts.
 -- Auth email is always `{login_id}@inex.local` and is created by the manage-users function.
 --
 -- Bootstrap the first super admin after creating the auth user in the dashboard

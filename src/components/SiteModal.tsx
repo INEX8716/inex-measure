@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useAuth } from '../auth/AuthProvider.tsx'
 import { insertRows, patchRow } from '../lib/offlineDb.ts'
-import { normalizeName, sameName } from '../lib/siteModel.ts'
+import { newUnits } from '../lib/measureActions.ts'
 import { toast, toastError } from '../lib/toast.ts'
-import { DEFAULT_OPTIONS, RECENT_FRAME_COLORS, SHIP_METHODS, type Site, type Unit } from '../types/measure.ts'
+import { DEFAULT_OPTIONS, RECENT_FRAME_COLORS, SHIP_METHODS, type Site } from '../types/measure.ts'
 import { OptionButtons } from './fields.tsx'
 import { Modal, ModalButton } from './Modal.tsx'
+import { UnitBatchEditor, useUnitBatch } from './UnitBatchEditor.tsx'
 
 type SiteModalProps = {
   office: boolean
@@ -46,7 +47,7 @@ export function SiteModal({ office, site, onClose, onCreated }: SiteModalProps) 
     ship_method: site?.ship_method ?? '3.용차',
     default_options: { ...DEFAULT_OPTIONS, ...site?.default_options },
   }))
-  const [unitText, setUnitText] = useState('')
+  const batch = useUnitBatch()
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }))
   const setFrame = (frameColor: string) => set({ default_options: { ...form.default_options, frameColor } })
 
@@ -62,11 +63,6 @@ export function SiteModal({ office, site, onClose, onCreated }: SiteModalProps) 
         toast('현장 정보 및 기본 옵션이 저장되었습니다.', 'success')
       } else {
         const id = crypto.randomUUID()
-        const names: string[] = []
-        for (const raw of unitText.split(/[,\n]/)) {
-          const name = normalizeName(raw)
-          if (name && !names.some((n) => sameName(n, name))) names.push(name)
-        }
         await insertRows('sites', [
           {
             id,
@@ -84,14 +80,7 @@ export function SiteModal({ office, site, onClose, onCreated }: SiteModalProps) 
             updated_at: now,
           },
         ])
-        const units: Unit[] = names.map((name, i) => ({
-          id: crypto.randomUUID(),
-          site_id: id,
-          name,
-          status: '진행중',
-          sort_order: i,
-          created_at: now,
-        }))
+        const units = newUnits(id, batch.result())
         if (units.length) await insertRows('units', units)
         toast(office ? `'${values.site_name}' 현장이 현장 앱에 배포되었습니다.` : `'${values.site_name}' 임시 현장이 등록되었습니다.`, 'success')
         onCreated?.(id)
@@ -137,19 +126,9 @@ export function SiteModal({ office, site, onClose, onCreated }: SiteModalProps) 
             ))}
           </select>
         </label>
-        {!site ? (
-          <label className="col-span-2 font-extrabold text-slate-600">
-            사전 등록 동·호수 명단 (쉼표 또는 줄바꿈으로 구분)
-            <textarea
-              rows={2}
-              value={unitText}
-              onChange={(e) => setUnitText(e.target.value)}
-              placeholder="예: 101동 501호, 101동 502호, 101동 503호"
-              className={input}
-            />
-          </label>
-        ) : null}
       </div>
+
+      {!site ? <UnitBatchEditor batch={batch} /> : null}
 
       <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs">
         <h4 className="font-extrabold text-slate-900">방충망 기본 옵션 프리셋 (새 실측 행에 자동 적용)</h4>

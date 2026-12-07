@@ -112,6 +112,29 @@ export function deleteMeasurements(ids: string[]): Promise<void> {
   })
 }
 
+/**
+ * 호수와 그 안의 실측·사진을 지운다. 서버에서는 호수만 지우면 나머지는 cascade로 지워진다.
+ * removeFile에 unit_id를 넣어, 잠금 등으로 호수 삭제가 거부되면 사진 파일도 지우지 않게 한다.
+ */
+export function deleteUnitRows(unit: Unit): Promise<void> {
+  return write(async (db) => {
+    const photos = await db.photos.where('unit_id').equals(unit.id).toArray()
+    const rowIds = (await db.measurements.where('unit_id').equals(unit.id).primaryKeys()) as string[]
+    const photoIds = photos.map((p) => p.id)
+    await db.measurements.bulkDelete(rowIds)
+    await db.photos.bulkDelete(photoIds)
+    await db.photoBlobs.bulkDelete(photoIds)
+    await db.units.delete(unit.id)
+    await db.syncQueue.where('rowId').anyOf([...rowIds, ...photoIds]).and((e) => e.kind !== 'removeFile').delete()
+    // 이전에 거부된 수정이 남아 있으면 그 뒤의 삭제까지 막히므로 함께 정리한다
+    await db.syncQueue.where('rowId').equals(unit.id).and((e) => e.kind === 'patch').delete()
+    await db.syncQueue.add(entry('delete', 'units', unit.id, { site_id: unit.site_id }))
+    await db.syncQueue.bulkAdd(
+      photos.map((p) => entry('removeFile', 'photos', p.id, { storage_path: p.storage_path, site_id: p.site_id, unit_id: unit.id })),
+    )
+  })
+}
+
 export function addPhotos(items: { photo: Photo; blob: Blob }[]): Promise<void> {
   return write(async (db) => {
     for (const { photo, blob } of items) {

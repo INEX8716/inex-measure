@@ -207,8 +207,8 @@ export async function exportExcel(bundles: SiteBundle[]): Promise<void> {
   const { site } = bundles[0]
   const name =
     bundles.length === 1
-      ? `인익스_실측발주_${site.site_name}_${site.install_date ?? 'export'}.xlsx`
-      : `인익스_통합발주_${bundles.length}개현장_${new Date().toLocaleDateString('sv')}.xlsx`
+      ? `INEX_실측발주_${site.site_name}_${site.install_date ?? 'export'}.xlsx`
+      : `INEX_통합발주_${bundles.length}개현장_${new Date().toLocaleDateString('sv')}.xlsx`
   const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
   download(new Blob([await wb.xlsx.writeBuffer()], { type }), safeFile(name))
 }
@@ -234,6 +234,6 @@ export async function exportPhotosZip(
       failed += 1
     }
   }
-  if (used.size) download(await zip.generateAsync({ type: 'blob' }), safeFile(`인익스_현장사진_${bundle.site.site_name}.zip`))
+  if (used.size) download(await zip.generateAsync({ type: 'blob' }), safeFile(`INEX_현장사진_${bundle.site.site_name}.zip`))
   return { saved: used.size, failed }
 }

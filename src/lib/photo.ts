@@ -90,6 +90,8 @@ export function newPhoto(fields: Pick<Photo, 'site_id' | 'unit_id' | 'measuremen
   return { id, ...fields, storage_path: `${fields.site_id}/${id}.jpg`, created_at: now, updated_at: now }
 }
 
+export const safeNamePart = (s: string) => s.replace(/\s+/g, '').replace(/[\\/:*?"<>|]/g, '_')
+
 export function photoFileName(siteName: string, unitName: string, tag: string, no: number): string {
-  return `${siteName}_${unitName}_${tag}_${no}.jpg`.replace(/\s+/g, '').replace(/[\\/:*?"<>|]/g, '_')
+  return safeNamePart(`${siteName}_${unitName}_${tag}_${no}.jpg`)
 }

@@ -33,6 +33,7 @@ type Outcome = { ok: true } | { ok: false; retryLater: boolean; message: string 
 const OK: Outcome = { ok: true }
 const LOCKED = '접수완료(잠금)되었거나 권한이 없어 반영되지 않았습니다.'
 const DELETED = '다른 사람이 이미 삭제한 항목입니다.'
+const DUPLICATE_UNIT = '같은 이름의 호수가 이미 있어 호수명을 바꾸지 못했습니다.'
 
 /** 통신·인증·서버 장애는 나중에 그대로 다시 시도하고, 그 외(4xx)는 사용자에게 알린다 */
 function failure(status: number, message: string): Outcome {
@@ -62,12 +63,13 @@ async function pushEntry(e: QueueEntry): Promise<Outcome> {
     // 이미 올라간 행이면 무시: 응답만 유실된 재전송이 사무실 수정값을 덮어쓰지 않는다
     const { error, status } = await client.from(e.table).upsert(e.payload, { onConflict: 'id', ignoreDuplicates: true })
     if (!error) return OK
-    if (error.code === '23505' && e.table === 'units') return adoptServerUnit(e)
+    if (error.code === '23505' && e.table === 'units') return resolveUnitConflict(e)
     return failure(status, error.code === '42501' ? LOCKED : error.code === '23503' ? DELETED : error.message)
   }
 
   const query = e.kind === 'patch' ? client.from(e.table).update(e.payload) : client.from(e.table).delete()
   const { data, error, status } = await query.eq('id', e.rowId).select('id')
+  if (error?.code === '23505' && e.table === 'units') return failure(status, DUPLICATE_UNIT)
   if (error) return failure(status, error.code === '42501' ? LOCKED : error.message)
   if (data.length > 0) return OK
 
@@ -76,6 +78,34 @@ async function pushEntry(e: QueueEntry): Promise<Outcome> {
   if (check.error) return failure(check.status, check.error.message)
   if (check.data.length > 0) return failure(403, LOCKED)
   return e.kind === 'delete' ? OK : failure(404, DELETED)
+}
+
+/** 만들 때의 이름이 서버에 이미 있지만, 그 뒤 기기에서 지웠거나 이름을 바꿨다면 남의 호수와 합치지 않는다 */
+async function resolveUnitConflict(e: QueueEntry): Promise<Outcome> {
+  const local = await localDb().units.get(e.rowId)
+  if (!local) return OK
+  if (local.name === e.payload.name) return adoptServerUnit(e)
+  const { error, status } = await sb()
+    .from('units')
+    .upsert({ ...e.payload, name: local.name }, { onConflict: 'id', ignoreDuplicates: true })
+  if (!error) return OK
+  return failure(status, error.code === '23505' ? DUPLICATE_UNIT : error.message)
+}
+
+/** 세대 수백 건을 한 번에 등록할 때 1건씩 보내지 않고 묶어 보낸다. 묶음이 실패하면 1건씩 처리하도록 false. */
+async function pushUnitBatch(first: QueueEntry): Promise<boolean> {
+  const db = localDb()
+  const batch: QueueEntry[] = []
+  const following = await db.syncQueue.where('seq').aboveOrEqual(first.seq!).limit(500).toArray()
+  for (const e of following) {
+    if (e.kind !== 'insert' || e.table !== 'units' || e.payload.site_id !== first.payload.site_id) break
+    batch.push(e)
+  }
+  if (batch.length < 2) return false
+  const { error } = await sb().from('units').upsert(batch.map((e) => e.payload), { onConflict: 'id', ignoreDuplicates: true })
+  if (error) return false
+  await db.syncQueue.bulkDelete(batch.map((e) => e.seq!))
+  return true
 }
 
 /** 두 명이 오프라인에서 같은 동·호수를 만든 경우: 서버의 호수로 합치고 내 실측 행을 그쪽으로 옮긴다 */
@@ -111,6 +141,7 @@ async function flush(): Promise<boolean> {
       blocked.add(e.rowId)
       continue
     }
+    if (e.kind === 'insert' && e.table === 'units' && !e.error && (await pushUnitBatch(e))) continue
     const result = await pushEntry(e)
     if (result.ok) {
       await db.syncQueue.delete(seq)
@@ -127,8 +158,10 @@ async function flush(): Promise<boolean> {
 
 /* 서버 → 로컬 ---------------------------------------------------------------- */
 
-async function fetchAll(table: TableName): Promise<{ id: string }[]> {
-  const rows: { id: string }[] = []
+type ServerRow = { id: string; unit_id?: string }
+
+async function fetchAll(table: TableName): Promise<ServerRow[]> {
+  const rows: ServerRow[] = []
   for (let from = 0; ; from += PAGE) {
     const { data, error } = await sb().from(table).select('*').order('id').range(from, from + PAGE - 1)
     if (error) throw new Error(error.message)
@@ -143,13 +176,15 @@ async function pull(): Promise<void> {
   if (db !== localDb()) return
   await db.transaction('rw', db.tables, async () => {
     // 아직 못 보낸 행은 로컬 값이 최신이므로 건드리지 않는다
-    const pending = new Set((await db.syncQueue.toArray()).map((e) => e.rowId))
+    const queue = await db.syncQueue.toArray()
+    const pending = new Set(queue.map((e) => e.rowId))
+    const deletedUnits = new Set<unknown>(queue.filter((e) => e.kind === 'delete' && e.table === 'units').map((e) => e.rowId))
     for (const [i, name] of TABLE_NAMES.entries()) {
       const table = db.table(name)
       const serverIds = new Set(fetched[i].map((r) => r.id))
       const localIds = (await table.toCollection().primaryKeys()) as string[]
       await table.bulkDelete(localIds.filter((id) => !serverIds.has(id) && !pending.has(id)))
-      await table.bulkPut(fetched[i].filter((r) => !pending.has(r.id)))
+      await table.bulkPut(fetched[i].filter((r) => !pending.has(r.id) && !deletedUnits.has(r.unit_id)))
     }
   })
 }

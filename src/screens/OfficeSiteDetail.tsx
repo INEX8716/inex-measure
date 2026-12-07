@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { PhotoThumb } from '../components/PhotoMarkupModal.tsx'
 import { SiteModal } from '../components/SiteModal.tsx'
 import { StatusBadge } from '../components/StatusBadge.tsx'
+import { UnitManagerModal } from '../components/UnitManagerModal.tsx'
 import { formatShortDateTime } from '../lib/format.ts'
 import { patchRow } from '../lib/offlineDb.ts'
 import { downloadExcel, toggleLock } from '../lib/officeActions.ts'
@@ -40,6 +41,7 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
   const [tab, setTab] = useState<Tab>('aggregate')
   const [measurer, setMeasurer] = useState('전체')
   const [editing, setEditing] = useState(false)
+  const [managingUnits, setManagingUnits] = useState(false)
   const [logs, setLogs] = useState<EditLog[] | null>(null)
   const totals = siteTotals(bundle)
   const { grandTotal } = aggregateRows(bundle, measurer)
@@ -88,6 +90,9 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => setEditing(true)} className={`${button} border-slate-300 bg-white hover:bg-slate-100`}>
             현장·옵션 수정
+          </button>
+          <button type="button" onClick={() => setManagingUnits(true)} className={`${button} border-indigo-300 bg-indigo-50 text-indigo-800 hover:bg-indigo-100`}>
+            세대 명단 관리 ({totals.unitCount}세대)
           </button>
           <button
             type="button"
@@ -184,6 +189,7 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
           </div>
         )}
       </section>
+      {managingUnits ? <UnitManagerModal bundle={bundle} onClose={() => setManagingUnits(false)} /> : null}
       {editing ? <SiteModal office site={site} onClose={() => setEditing(false)} /> : null}
     </>
   )
