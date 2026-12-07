@@ -21,7 +21,7 @@ type FormState = {
 
 const EMPTY_FORM: FormState = {
   loginId: '',
-  password: '1234',
+  password: '123456',
   name: '',
   role: 'FIELD',
   phone: '',
@@ -136,12 +136,12 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
       setError('사용자 이름을 입력해 주세요.')
       return
     }
-    if (!editing && password.length < 4) {
-      setError('비밀번호는 4자 이상 입력해 주세요.')
+    if (!editing && password.length < 6) {
+      setError('비밀번호는 6자 이상 입력해 주세요.')
       return
     }
-    if (editing && password && password.length < 4) {
-      setError('비밀번호는 4자 이상 입력해 주세요.')
+    if (editing && password && password.length < 6) {
+      setError('비밀번호는 6자 이상 입력해 주세요.')
       return
     }
 
@@ -179,11 +179,12 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
   }
 
   async function resetPassword(user: Profile) {
+    if (!confirm(`'${user.loginId}' (${user.name}) 비밀번호를 123456으로 초기화할까요?`)) return
     setBusyId(user.id)
     setError('')
     try {
-      await manageUsers({ action: 'reset_password', userId: user.id, password: '1234' })
-      showToast(`'${user.loginId}' 비밀번호가 1234로 초기화되었습니다.`)
+      await manageUsers({ action: 'reset_password', userId: user.id, password: '123456' })
+      showToast(`'${user.loginId}' 비밀번호가 123456으로 초기화되었습니다.`)
     } catch (resetError) {
       setError(resetError instanceof Error ? resetError.message : '비밀번호 초기화에 실패했습니다.')
     } finally {
@@ -234,7 +235,7 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
         </button>
       </div>
 
-      {error ? (
+      {error && editing === undefined ? (
         <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-extrabold text-rose-800">
           {error}
         </div>
@@ -416,9 +417,12 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
                 <input
                   value={form.password}
                   onChange={(event) => setForm((prev) => ({ ...prev, password: event.target.value }))}
-                  placeholder={editing ? '비워 두면 유지' : '초기 비밀번호'}
+                  placeholder={editing ? '비워 두면 유지' : '6자 이상 입력 (기본: 123456)'}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-bold"
                 />
+                <span className="mt-1 block text-[10px] text-slate-500">
+                  {editing ? '변경할 때만 6자 이상 입력' : '6자 이상 입력 (기본: 123456)'}
+                </span>
               </label>
               <label className="block">
                 <span className="mb-1 block text-[11px] font-extrabold text-slate-600">사용자 이름</span>
@@ -439,6 +443,12 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
                 />
               </label>
             </div>
+
+            {error ? (
+              <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs font-extrabold text-rose-800">
+                {error}
+              </p>
+            ) : null}
 
             <div className="flex gap-2 pt-1">
               <button

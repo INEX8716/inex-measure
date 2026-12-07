@@ -107,7 +107,7 @@ async function createUser(
   if (!LOGIN_ID_PATTERN.test(loginId)) {
     return json({ error: '아이디는 영문 소문자·숫자·(_,-) 조합 3~20자입니다.' }, 400)
   }
-  if (password.length < 4) return json({ error: '비밀번호는 4자 이상이어야 합니다.' }, 400)
+  if (password.length < 6) return json({ error: '비밀번호는 6자 이상이어야 합니다.' }, 400)
   if (!name) return json({ error: '사용자 이름을 입력해 주세요.' }, 400)
   if (!isRole(role)) return json({ error: '역할이 올바르지 않습니다.' }, 400)
 
@@ -165,7 +165,7 @@ async function updateUser(
   if (!userId) return json({ error: '대상 사용자가 없습니다.' }, 400)
   if (!name) return json({ error: '사용자 이름을 입력해 주세요.' }, 400)
   if (!isRole(role)) return json({ error: '역할이 올바르지 않습니다.' }, 400)
-  if (password && password.length < 4) return json({ error: '비밀번호는 4자 이상이어야 합니다.' }, 400)
+  if (password && password.length < 6) return json({ error: '비밀번호는 6자 이상이어야 합니다.' }, 400)
 
   const target = await loadProfile(admin, userId)
   if (!target) return json({ error: '대상 사용자를 찾을 수 없습니다.' }, 404)
@@ -198,9 +198,9 @@ async function resetPassword(
   body: Record<string, unknown>,
 ): Promise<Response> {
   const userId = typeof body.userId === 'string' ? body.userId : ''
-  const password = typeof body.password === 'string' && body.password ? body.password : '1234'
+  const password = typeof body.password === 'string' && body.password ? body.password : '123456'
   if (!userId) return json({ error: '대상 사용자가 없습니다.' }, 400)
-  if (password.length < 4) return json({ error: '비밀번호는 4자 이상이어야 합니다.' }, 400)
+  if (password.length < 6) return json({ error: '비밀번호는 6자 이상이어야 합니다.' }, 400)
 
   const target = await loadProfile(admin, userId)
   if (!target) return json({ error: '대상 사용자를 찾을 수 없습니다.' }, 404)
