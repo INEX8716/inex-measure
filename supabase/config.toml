@@ -1,0 +1,9 @@
+project_id = "ideuwposzmpvxexgdmts"
+
+# 이 프로젝트는 ES256 서명키를 쓰므로 게이트웨이의 레거시 JWT 검사를 끈다.
+# 두 함수 모두 내부에서 auth.getUser()와 profiles의 active/role을 직접 검증한다.
+[functions.manage-users]
+verify_jwt = false
+
+[functions.parse-voice]
+verify_jwt = false

@@ -1,0 +1,146 @@
+import Dexie, { type Table } from 'dexie'
+import type { Measurement, Photo, Site, Unit } from '../types/measure.ts'
+
+/**
+ * 모든 화면은 이 IndexedDB만 읽고, 모든 쓰기는 여기에 먼저 저장한 뒤 syncQueue에 쌓는다.
+ * 서버 반영은 sync.ts가 큐 순서대로 처리한다.
+ */
+export type Tables = { sites: Site; units: Unit; measurements: Measurement; photos: Photo }
+export type TableName = keyof Tables
+export const TABLE_NAMES: TableName[] = ['sites', 'units', 'measurements', 'photos']
+
+export type QueueEntry = {
+  seq?: number
+  kind: 'insert' | 'patch' | 'delete' | 'upload' | 'removeFile'
+  table: TableName
+  rowId: string
+  /** insert: 전체 행, patch: 바뀐 컬럼, upload/removeFile: { storage_path } */
+  payload: Record<string, unknown>
+  error: string | null
+  createdAt: string
+}
+
+/** version은 photos.updated_at. 다르면 서버에서 다시 받는다. */
+export type PhotoBlob = { id: string; blob: Blob; version: string }
+
+class LocalDb extends Dexie {
+  sites!: Table<Site, string>
+  units!: Table<Unit, string>
+  measurements!: Table<Measurement, string>
+  photos!: Table<Photo, string>
+  photoBlobs!: Table<PhotoBlob, string>
+  syncQueue!: Table<QueueEntry, number>
+
+  constructor(userId: string) {
+    super(`inex-measure-${userId}`)
+    this.version(1).stores({
+      sites: 'id',
+      units: 'id, site_id',
+      measurements: 'id, site_id, unit_id',
+      photos: 'id, site_id, unit_id, measurement_id',
+      photoBlobs: 'id',
+      syncQueue: '++seq, rowId, table',
+    })
+  }
+
+  rows<T extends TableName>(name: T): Table<Tables[T], string> {
+    return this.table(name)
+  }
+}
+
+let current: { userId: string; db: LocalDb } | null = null
+
+/** 계정별로 DB를 나눠, 같은 기기에서 계정을 바꿔도 미전송 데이터가 섞이지 않게 한다 */
+export function openLocalDb(userId: string): void {
+  if (current?.userId === userId) return
+  current?.db.close()
+  current = { userId, db: new LocalDb(userId) }
+}
+
+export function localDb(): LocalDb {
+  if (!current) throw new Error('로컬 저장소가 열리지 않았습니다.')
+  return current.db
+}
+
+export function localUserId(): string | null {
+  return current?.userId ?? null
+}
+
+let onQueued: () => void = () => {}
+export function setQueueListener(listener: () => void): void {
+  onQueued = listener
+}
+
+function entry(
+  kind: QueueEntry['kind'],
+  table: TableName,
+  rowId: string,
+  payload: Record<string, unknown> = {},
+): QueueEntry {
+  return { kind, table, rowId, payload, error: null, createdAt: new Date().toISOString() }
+}
+
+/** 로컬 반영과 큐 적재를 한 트랜잭션으로 묶는다. 화면에 보이는 값은 반드시 큐에도 있다. */
+async function write(work: (db: LocalDb) => Promise<void>): Promise<void> {
+  const db = localDb()
+  await db.transaction('rw', db.tables, () => work(db))
+  onQueued()
+}
+
+export function insertRows<T extends TableName>(table: T, rows: Tables[T][]): Promise<void> {
+  return write(async (db) => {
+    await db.rows(table).bulkPut(rows)
+    await db.syncQueue.bulkAdd(rows.map((row) => entry('insert', table, row.id, { ...row })))
+  })
+}
+
+export function patchRow<T extends TableName>(table: T, id: string, patch: Partial<Tables[T]>): Promise<void> {
+  return write(async (db) => {
+    const row = await db.rows(table).get(id)
+    if (!row) return
+    await db.rows(table).put({ ...row, ...patch })
+    await db.syncQueue.add(entry('patch', table, id, { ...patch }))
+  })
+}
+
+/** 사진 행은 서버에서 cascade로 지워진다. 되돌리기를 위해 사진 파일 자체는 남겨 둔다. */
+export function deleteMeasurements(ids: string[]): Promise<void> {
+  return write(async (db) => {
+    await db.measurements.bulkDelete(ids)
+    await db.photos.where('measurement_id').anyOf(ids).delete()
+    await db.syncQueue.bulkAdd(ids.map((id) => entry('delete', 'measurements', id)))
+  })
+}
+
+export function addPhotos(items: { photo: Photo; blob: Blob }[]): Promise<void> {
+  return write(async (db) => {
+    for (const { photo, blob } of items) {
+      await db.photoBlobs.put({ id: photo.id, blob, version: photo.updated_at })
+      await db.photos.put(photo)
+      await db.syncQueue.add(entry('upload', 'photos', photo.id, { storage_path: photo.storage_path }))
+      await db.syncQueue.add(entry('insert', 'photos', photo.id, { ...photo }))
+    }
+  })
+}
+
+export function replacePhotoBlob(photo: Photo, blob: Blob): Promise<void> {
+  const updated_at = new Date().toISOString()
+  return write(async (db) => {
+    await db.photoBlobs.put({ id: photo.id, blob, version: updated_at })
+    await db.photos.update(photo.id, { updated_at })
+    await db.syncQueue.add(entry('upload', 'photos', photo.id, { storage_path: photo.storage_path }))
+    await db.syncQueue.add(entry('patch', 'photos', photo.id, { updated_at }))
+  })
+}
+
+export function deletePhotos(photos: Photo[]): Promise<void> {
+  return write(async (db) => {
+    for (const photo of photos) {
+      await db.photos.delete(photo.id)
+      await db.photoBlobs.delete(photo.id)
+      await db.syncQueue.where('rowId').equals(photo.id).and((e) => e.kind === 'upload').delete()
+      await db.syncQueue.add(entry('delete', 'photos', photo.id))
+      await db.syncQueue.add(entry('removeFile', 'photos', photo.id, { storage_path: photo.storage_path }))
+    }
+  })
+}
