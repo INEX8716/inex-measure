@@ -30,7 +30,7 @@ create table if not exists public.sites (
   client_name text default '',
   ship_date text default '',
   ship_method text default '3.용차',
-  origin_type text not null default '사무실배포' check (origin_type in ('사무실배포', '임시등록')),
+  origin_type text not null default '사무실배포' check (origin_type in ('사무실배포', '임시등록', '현장등록(승인)')),
   status text not null default '작성중' check (status in ('작성중', '접수대기', '수정허용', '접수완료')),
   locked boolean not null default false,
   submission_round integer not null default 0,

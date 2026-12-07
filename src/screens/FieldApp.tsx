@@ -1,6 +1,7 @@
 import { Pin, Plus, Search } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../auth/AuthProvider.tsx'
+import { OriginBadge } from '../components/OriginBadge.tsx'
 import { SiteModal } from '../components/SiteModal.tsx'
 import { StatusBadge } from '../components/StatusBadge.tsx'
 import { siteTotals, type SiteBundle } from '../lib/siteModel.ts'
@@ -110,13 +111,7 @@ function SiteCard({ bundle, onOpen }: { bundle: SiteBundle; onOpen: () => void }
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span
-            className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
-              site.origin_type === '임시등록' ? 'border border-amber-300 bg-amber-100 text-amber-800' : 'bg-indigo-100 text-indigo-800'
-            }`}
-          >
-            {site.origin_type}
-          </span>
+          <OriginBadge site={site} />
           <StatusBadge site={site} />
         </div>
         <span className="shrink-0 text-[11px] font-bold text-slate-500 tabular-nums">{site.install_date}</span>

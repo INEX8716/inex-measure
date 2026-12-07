@@ -1,14 +1,14 @@
 import { Bell, FileSpreadsheet, PlusCircle, Search } from 'lucide-react'
 import { useState } from 'react'
+import { ApprovalButton, OriginBadge } from '../components/OriginBadge.tsx'
 import { SiteModal } from '../components/SiteModal.tsx'
 import { StatusBadge } from '../components/StatusBadge.tsx'
 import { formatShortDateTime } from '../lib/format.ts'
 import type { NotificationsApi } from '../lib/notifications.ts'
-import { patchRow } from '../lib/offlineDb.ts'
-import { downloadExcel, toggleLock } from '../lib/officeActions.ts'
+import { deleteSite, downloadExcel, toggleLock } from '../lib/officeActions.ts'
 import { siteTotals } from '../lib/siteModel.ts'
-import { toast, toastError } from '../lib/toast.ts'
 import { useBundles } from '../lib/useLive.ts'
+import type { Site } from '../types/measure.ts'
 
 type OfficeBoardProps = {
   notifications: NotificationsApi
@@ -23,6 +23,7 @@ export function OfficeBoard({ notifications, onOpenDetail }: OfficeBoardProps) {
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const [creating, setCreating] = useState(false)
+  const [deleting, setDeleting] = useState<string | null>(null)
   const [bellOpen, setBellOpen] = useState(false)
 
   const q = search.trim().toLowerCase()
@@ -36,11 +37,10 @@ export function OfficeBoard({ notifications, onOpenDetail }: OfficeBoardProps) {
   const allChecked = filtered.length > 0 && chosen.length === filtered.length
   const unread = notifications.unread.length
 
-  function approve(id: string, name: string) {
-    patchRow('sites', id, { origin_type: '사무실배포', updated_at: new Date().toISOString() }).then(
-      () => toast(`'${name}' 현장이 정식 현장으로 승인되었습니다.`, 'success'),
-      toastError,
-    )
+  async function remove(site: Site) {
+    setDeleting(site.id)
+    await deleteSite(site)
+    setDeleting(null)
   }
 
   const rowButton = 'rounded-lg border px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap'
@@ -188,14 +188,10 @@ export function OfficeBoard({ notifications, onOpenDetail }: OfficeBoardProps) {
                     <StatusBadge site={site} />
                   </td>
                   <td className="p-3 whitespace-nowrap">
-                    <span className={`rounded px-2 py-0.5 text-[11px] font-extrabold ${site.origin_type === '임시등록' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}`}>
-                      {site.origin_type}
-                    </span>
-                    {site.origin_type === '임시등록' ? (
-                      <button type="button" onClick={() => approve(site.id, site.site_name)} className="ml-1 text-[11px] font-extrabold text-indigo-600 underline">
-                        정식승인
-                      </button>
-                    ) : null}
+                    <div className="flex items-center gap-1.5">
+                      <OriginBadge site={site} />
+                      <ApprovalButton site={site} />
+                    </div>
                   </td>
                   <td className="p-3">
                     <div className="text-sm font-extrabold text-slate-900">{site.site_name}</div>
@@ -226,6 +222,14 @@ export function OfficeBoard({ notifications, onOpenDetail }: OfficeBoardProps) {
                       </button>
                       <button type="button" onClick={() => void downloadExcel([bundle])} className={`${rowButton} border-emerald-300 bg-emerald-50 text-emerald-800`}>
                         엑셀↓
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deleting !== null}
+                        onClick={() => void remove(site)}
+                        className={`${rowButton} border-rose-300 bg-white text-rose-700 hover:bg-rose-50 disabled:opacity-50`}
+                      >
+                        {deleting === site.id ? '처리 중' : '삭제'}
                       </button>
                     </div>
                   </td>

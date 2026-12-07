@@ -135,6 +135,22 @@ export function deleteUnitRows(unit: Unit): Promise<void> {
   })
 }
 
+/** 서버에서 현장을 삭제한 뒤 이 기기에 남은 데이터와 미전송 항목을 정리한다 */
+export function forgetSite(siteId: string): Promise<void> {
+  return write(async (db) => {
+    const photoIds = (await db.photos.where('site_id').equals(siteId).primaryKeys()) as string[]
+    const unitIds = (await db.units.where('site_id').equals(siteId).primaryKeys()) as string[]
+    const rowIds = (await db.measurements.where('site_id').equals(siteId).primaryKeys()) as string[]
+    const ids = new Set([siteId, ...photoIds, ...unitIds, ...rowIds])
+    await db.syncQueue.filter((e) => ids.has(e.rowId) || e.payload.site_id === siteId).delete()
+    await db.photoBlobs.bulkDelete(photoIds)
+    await db.photos.bulkDelete(photoIds)
+    await db.measurements.bulkDelete(rowIds)
+    await db.units.bulkDelete(unitIds)
+    await db.sites.delete(siteId)
+  })
+}
+
 export function addPhotos(items: { photo: Photo; blob: Blob }[]): Promise<void> {
   return write(async (db) => {
     for (const { photo, blob } of items) {

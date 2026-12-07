@@ -25,7 +25,7 @@ export type Site = {
   client_name: string
   ship_date: string
   ship_method: string
-  origin_type: '사무실배포' | '임시등록'
+  origin_type: '사무실배포' | '임시등록' | '현장등록(승인)'
   status: SiteStatus
   locked: boolean
   submission_round: number

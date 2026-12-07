@@ -1,12 +1,13 @@
-import { ArrowLeft, FileSpreadsheet, Images, Lock, LockOpen, Pin } from 'lucide-react'
+import { ArrowLeft, FileSpreadsheet, Images, Lock, LockOpen, Pin, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { ApprovalButton, OriginBadge } from '../components/OriginBadge.tsx'
 import { PhotoThumb } from '../components/PhotoMarkupModal.tsx'
 import { SiteModal } from '../components/SiteModal.tsx'
 import { StatusBadge } from '../components/StatusBadge.tsx'
 import { UnitManagerModal } from '../components/UnitManagerModal.tsx'
 import { formatShortDateTime } from '../lib/format.ts'
 import { patchRow } from '../lib/offlineDb.ts'
-import { downloadExcel, toggleLock } from '../lib/officeActions.ts'
+import { deleteSite, downloadExcel, toggleLock } from '../lib/officeActions.ts'
 import { getPhotoBlob } from '../lib/photo.ts'
 import { aggregateRows, siteTotals, type SiteBundle } from '../lib/siteModel.ts'
 import { callRpc, sb } from '../lib/supabase.ts'
@@ -41,6 +42,7 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
   const [tab, setTab] = useState<Tab>('aggregate')
   const [measurer, setMeasurer] = useState('전체')
   const [editing, setEditing] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [managingUnits, setManagingUnits] = useState(false)
   const [logs, setLogs] = useState<EditLog[] | null>(null)
   const totals = siteTotals(bundle)
@@ -63,6 +65,12 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
     }
   }
 
+  async function remove() {
+    setDeleting(true)
+    if (await deleteSite(site)) onBack()
+    else setDeleting(false)
+  }
+
   const button = 'flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-extrabold whitespace-nowrap'
   const tabs: [Tab, string][] = [
     ['aggregate', `제작·발주 집계표 (총 ${grandTotal}개)`],
@@ -78,9 +86,11 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
             <ArrowLeft className="h-4 w-4" /> 목록으로
           </button>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-extrabold text-slate-900">{site.site_name}</h1>
               <StatusBadge site={site} />
+              <OriginBadge site={site} />
+              <ApprovalButton site={site} />
             </div>
             <p className="text-xs font-medium text-slate-500">
               {[site.builder, site.address, `출하: ${site.ship_date || '-'} (${site.ship_method})`].filter(Boolean).join(' · ')}
@@ -107,6 +117,14 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
           </button>
           <button type="button" onClick={() => void downloadExcel([bundle])} className={`${button} border-emerald-600 bg-emerald-600 text-white`}>
             <FileSpreadsheet className="h-4 w-4" /> 엑셀(.xlsx) 다운로드
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => void remove()}
+            className={`${button} border-rose-300 bg-white text-rose-700 hover:bg-rose-50 disabled:opacity-50`}
+          >
+            <Trash2 className="h-4 w-4" /> {deleting ? '처리 중' : '삭제'}
           </button>
         </div>
       </div>
