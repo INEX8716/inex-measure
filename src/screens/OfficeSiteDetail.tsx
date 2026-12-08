@@ -1,13 +1,15 @@
 import { ArrowLeft, FileSpreadsheet, Images, Lock, LockOpen, Pin, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { useAuth } from '../auth/AuthProvider.tsx'
+import { AttachmentCard } from '../components/AttachmentCard.tsx'
+import { FileInputButton } from '../components/FileInputButton.tsx'
 import { ApprovalButton, OriginBadge } from '../components/OriginBadge.tsx'
-import { PhotoThumb } from '../components/PhotoMarkupModal.tsx'
 import { SiteModal } from '../components/SiteModal.tsx'
 import { StatusBadge } from '../components/StatusBadge.tsx'
 import { UnitManagerModal } from '../components/UnitManagerModal.tsx'
 import { formatShortDateTime } from '../lib/format.ts'
 import { patchRow } from '../lib/offlineDb.ts'
-import { deleteSite, downloadExcel, toggleLock } from '../lib/officeActions.ts'
+import { deleteAllFiles, downloadExcel, toggleLock, trashSite } from '../lib/officeActions.ts'
 import { getPhotoBlob } from '../lib/photo.ts'
 import { aggregateRows, siteTotals, type SiteBundle } from '../lib/siteModel.ts'
 import { callRpc, sb } from '../lib/supabase.ts'
@@ -15,6 +17,7 @@ import { syncNow } from '../lib/sync.ts'
 import { toast, toastError } from '../lib/toast.ts'
 import { useBundles } from '../lib/useLive.ts'
 import type { EditLog, Measurement, Site } from '../types/measure.ts'
+import { isImageName, MAX_FILE_MB } from '../utils/attachments.ts'
 
 type Tab = 'aggregate' | 'detail' | 'logs'
 
@@ -39,6 +42,7 @@ export function OfficeSiteDetail({ siteId, onBack }: { siteId: string; onBack: (
 
 function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) {
   const { site } = bundle
+  const { profile } = useAuth()
   const [tab, setTab] = useState<Tab>('aggregate')
   const [measurer, setMeasurer] = useState('전체')
   const [editing, setEditing] = useState(false)
@@ -55,11 +59,11 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
   useEffect(() => void loadLogs(), [loadLogs])
 
   async function downloadPhotos() {
-    if (!bundle.photos.length) return toast('다운로드할 첨부 사진이 없습니다.', 'warning')
+    if (!bundle.photos.length) return toast('다운로드할 첨부파일이 없습니다.', 'warning')
     try {
       const { exportPhotosZip } = await import('../utils/excelExport.ts')
       const { saved, failed } = await exportPhotosZip(bundle, getPhotoBlob)
-      toast(`현장 사진 ${saved}장을 ZIP으로 받았습니다.${failed ? ` ${failed}장은 받지 못했습니다.` : ''}`, failed ? 'warning' : 'success')
+      toast(`첨부파일 ${saved}개를 ZIP으로 받았습니다.${failed ? ` ${failed}개는 받지 못했습니다.` : ''}`, failed ? 'warning' : 'success')
     } catch (error) {
       toastError(error)
     }
@@ -67,7 +71,7 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
 
   async function remove() {
     setDeleting(true)
-    if (await deleteSite(site)) onBack()
+    if (await trashSite(site)) onBack()
     else setDeleting(false)
   }
 
@@ -113,7 +117,7 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
             {site.locked ? '현장 수정 잠금 해제' : '접수완료 (현장 잠금)'}
           </button>
           <button type="button" onClick={() => void downloadPhotos()} className={`${button} border-sky-600 bg-sky-600 text-white`}>
-            <Images className="h-4 w-4" /> 사진ZIP ({bundle.photos.length})
+            <Images className="h-4 w-4" /> 첨부파일 ZIP ({bundle.photos.length})
           </button>
           <button type="button" onClick={() => void downloadExcel([bundle])} className={`${button} border-emerald-600 bg-emerald-600 text-white`}>
             <FileSpreadsheet className="h-4 w-4" /> 엑셀(.xlsx) 다운로드
@@ -187,22 +191,33 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
       {tab === 'logs' ? <LogList logs={logs} /> : null}
 
       <section className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <h3 className="text-xs font-extrabold text-slate-800">첨부 현장사진 ({bundle.photos.length}장) · 클릭 시 확대 및 마킹</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-extrabold text-slate-800">
+            현장 첨부파일 (사진 · PDF · 엑셀) {bundle.photos.length}개
+            <span className="ml-1.5 font-semibold text-slate-400">파일당 최대 {MAX_FILE_MB}MB</span>
+          </h3>
+          <div className="flex flex-wrap gap-2">
+            {profile ? (
+              <FileInputButton site={site} unit={null} profile={profile} className={`${button} border-indigo-600 bg-indigo-600 text-white`}>
+                파일 첨부 (PDF/엑셀/사진)
+              </FileInputButton>
+            ) : null}
+            {bundle.photos.length ? (
+              <button type="button" onClick={() => void deleteAllFiles(site)} className={`${button} border-rose-600 bg-rose-600 text-white`}>
+                <Trash2 className="h-4 w-4" /> 첨부파일 전체 삭제
+              </button>
+            ) : null}
+          </div>
+        </div>
         {bundle.photos.length === 0 ? (
-          <p className="text-xs font-semibold text-slate-400">첨부된 현장 사진이 없습니다.</p>
+          <p className="text-xs font-semibold text-slate-400">첨부된 파일이 없습니다. 여기에 올린 파일은 현장 앱의 [파일첨부]에서 볼 수 있습니다.</p>
         ) : (
-          <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6 md:grid-cols-8">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
             {bundle.photos.map((p) => {
               const unit = bundle.units.find((u) => u.id === p.unit_id)
               const row = unit?.measurements.find((m) => m.id === p.measurement_id)
-              return (
-                <div key={p.id} className="overflow-hidden rounded-xl border border-slate-200 hover:border-indigo-500">
-                  <PhotoThumb photo={p} editable className="h-20 w-full" />
-                  <div className="truncate bg-slate-50 p-1 text-[10px] font-bold text-slate-600">
-                    {unit?.name} {row ? row.location : '(세대전체)'}
-                  </div>
-                </div>
-              )
+              const tag = unit ? `${unit.name} ${row ? row.location : isImageName(p.file_name) ? '(세대전체)' : '(문서)'}` : '현장 공용'
+              return <AttachmentCard key={p.id} photo={p} tag={tag} editable />
             })}
           </div>
         )}

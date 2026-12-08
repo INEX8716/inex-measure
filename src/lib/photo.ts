@@ -3,6 +3,7 @@ import { localDb } from './offlineDb.ts'
 import { sb } from './supabase.ts'
 import { PHOTO_BUCKET } from './sync.ts'
 import type { Photo } from '../types/measure.ts'
+import type { Profile } from '../types/profile.ts'
 
 const MAX_SIDE = 1600
 
@@ -84,10 +85,21 @@ export function usePhotoUrl(photo: Photo): string | null {
   return useBlobUrl(blob)
 }
 
-export function newPhoto(fields: Pick<Photo, 'site_id' | 'unit_id' | 'measurement_id' | 'file_name' | 'uploaded_by'>): Photo {
+type NewPhoto = Pick<Photo, 'site_id' | 'unit_id' | 'measurement_id' | 'file_name'>
+
+export function newPhoto(fields: NewPhoto, uploader: Profile, ext = 'jpg'): Photo {
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
-  return { id, ...fields, storage_path: `${fields.site_id}/${id}.jpg`, created_at: now, updated_at: now }
+  return {
+    id,
+    ...fields,
+    storage_path: `${fields.site_id}/${id}.${ext}`,
+    uploaded_by: uploader.id,
+    uploader_name: uploader.name,
+    uploader_role: uploader.role,
+    created_at: now,
+    updated_at: now,
+  }
 }
 
 export const safeNamePart = (s: string) => s.replace(/\s+/g, '').replace(/[\\/:*?"<>|]/g, '_')

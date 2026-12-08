@@ -8,9 +8,14 @@ import {
   type Site,
   type Unit,
 } from '../types/measure.ts'
+import { isImageName } from '../utils/attachments.ts'
 
 export type UnitBundle = Unit & { measurements: Measurement[]; photos: Photo[] }
+/** photos는 사진과 문서를 모두 포함한 첨부파일 */
 export type SiteBundle = { site: Site; units: UnitBundle[]; photos: Photo[] }
+
+export const sharedFiles = (bundle: SiteBundle) => bundle.photos.filter((p) => !p.unit_id)
+export const unitDocs = (unit: UnitBundle | null) => unit?.photos.filter((p) => !isImageName(p.file_name)) ?? []
 
 export const normalizeName = (name: string) => name.trim().replace(/\s+/g, ' ')
 export const sameName = (a: string, b: string) => a.replace(/\s+/g, '') === b.replace(/\s+/g, '')
@@ -33,7 +38,7 @@ export function buildBundles(sites: Site[], units: Unit[], rows: Measurement[], 
   const rowsByUnit = groupBy([...rows].sort(byCreated), (m) => m.unit_id)
   const sortedPhotos = [...photos].sort(byCreated)
   const photosBySite = groupBy(sortedPhotos, (p) => p.site_id)
-  const photosByUnit = groupBy(sortedPhotos, (p) => p.unit_id)
+  const photosByUnit = groupBy(sortedPhotos, (p) => p.unit_id ?? '')
 
   return [...sites]
     .sort((a, b) => byCreated(b, a))
@@ -52,7 +57,7 @@ export function siteTotals({ units, photos }: SiteBundle) {
     unitCount: units.length,
     totalQty: rows.reduce((sum, m) => sum + m.quantity, 0),
     totalRows: rows.length,
-    totalPhotos: photos.length,
+    totalPhotos: photos.filter((p) => isImageName(p.file_name)).length,
     unverified: rows.filter((m) => !m.is_verified).length,
     measurers: [...new Set(rows.map((m) => m.measurer_name).filter(Boolean))],
   }

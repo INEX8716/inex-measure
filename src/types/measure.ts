@@ -34,6 +34,8 @@ export type Site = {
   deduction_l: number
   deduction_h: number
   default_options: ScreenOptions
+  /** 값이 있으면 휴지통에 있는 현장 */
+  deleted_at?: string | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -76,11 +78,14 @@ export type Measurement = {
 export type Photo = {
   id: string
   site_id: string
-  unit_id: string
+  /** 없으면 현장 공용 파일 */
+  unit_id: string | null
   measurement_id: string | null
   storage_path: string
   file_name: string
   uploaded_by: string | null
+  uploader_name?: string | null
+  uploader_role?: string | null
   created_at: string
   updated_at: string
 }

@@ -2,6 +2,7 @@ import type { Borders, Fill, Workbook, Worksheet } from 'exceljs'
 import { formatShortDateTime } from '../lib/format.ts'
 import { aggregateRows, type SiteBundle } from '../lib/siteModel.ts'
 import type { Photo } from '../types/measure.ts'
+import { downloadBlob } from './download.ts'
 
 const line = { style: 'thin', color: { argb: 'FFCBD5E1' } } as const
 const BORDER: Partial<Borders> = { top: line, left: line, bottom: line, right: line }
@@ -191,15 +192,6 @@ export function buildWorkbook(wb: Workbook, bundles: SiteBundle[]): void {
 
 const safeFile = (name: string) => name.replace(/[\\/:*?"<>|]/g, '_')
 
-function download(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
-}
-
 export async function exportExcel(bundles: SiteBundle[]): Promise<void> {
   const { default: ExcelJS } = await import('exceljs')
   const wb = new ExcelJS.Workbook()
@@ -210,7 +202,7 @@ export async function exportExcel(bundles: SiteBundle[]): Promise<void> {
       ? `INEX_실측발주_${site.site_name}_${site.install_date ?? 'export'}.xlsx`
       : `INEX_통합발주_${bundles.length}개현장_${new Date().toLocaleDateString('sv')}.xlsx`
   const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-  download(new Blob([await wb.xlsx.writeBuffer()], { type }), safeFile(name))
+  downloadBlob(new Blob([await wb.xlsx.writeBuffer()], { type }), safeFile(name))
 }
 
 /** 받은 장수와 실패한 장수를 돌려준다 */
@@ -234,6 +226,6 @@ export async function exportPhotosZip(
       failed += 1
     }
   }
-  if (used.size) download(await zip.generateAsync({ type: 'blob' }), safeFile(`INEX_현장사진_${bundle.site.site_name}.zip`))
+  if (used.size) downloadBlob(await zip.generateAsync({ type: 'blob' }), safeFile(`INEX_현장첨부파일_${bundle.site.site_name}.zip`))
   return { saved: used.size, failed }
 }

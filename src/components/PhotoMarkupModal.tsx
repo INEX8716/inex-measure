@@ -1,9 +1,10 @@
-import { Trash2, X } from 'lucide-react'
+import { Download, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { canvasToJpeg, getPhotoBlob, loadImage, usePhotoUrl } from '../lib/photo.ts'
 import { deletePhotos, replacePhotoBlob } from '../lib/offlineDb.ts'
 import { toast, toastError } from '../lib/toast.ts'
 import type { Photo } from '../types/measure.ts'
+import { downloadBlob } from '../utils/download.ts'
 
 type MarkupProps = {
   load: () => Promise<Blob>
@@ -91,6 +92,16 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
     }
   }
 
+  /** 마킹한 내용이 있으면 보이는 그대로, 없으면 저장된 사진을 받는다 */
+  async function download() {
+    try {
+      const blob = dirty && canvasRef.current ? await canvasToJpeg(canvasRef.current, 0.95) : await load()
+      downloadBlob(blob, /\.\w+$/.test(fileName) ? fileName : `${fileName}.jpg`)
+    } catch (error) {
+      toastError(error)
+    }
+  }
+
   const button = 'rounded-xl px-3 py-2 text-xs font-extrabold disabled:opacity-40'
   return (
     <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/90 p-3">
@@ -115,15 +126,18 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
             className={`max-h-[62dvh] max-w-full touch-none rounded-xl ${onSave ? 'cursor-crosshair' : ''} ${status === 'ready' || status === 'saving' ? '' : 'hidden'}`}
           />
         </div>
-        {onSave ? (
-          <div className="flex items-center justify-between gap-2 border-t border-slate-800 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 p-3.5">
+          <div className="flex flex-wrap gap-2">
             {onDelete ? (
               <button type="button" onClick={onDelete} className={`${button} flex items-center gap-1 bg-slate-800 text-rose-300`}>
-                <Trash2 className="h-4 w-4" /> 삭제
+                <Trash2 className="h-4 w-4" /> 이 파일 삭제
               </button>
-            ) : (
-              <span className="text-[11px] font-bold text-amber-300">손가락·마우스로 표시하세요.</span>
-            )}
+            ) : null}
+            <button type="button" onClick={() => void download()} disabled={status !== 'ready'} className={`${button} flex items-center gap-1 bg-sky-700`}>
+              <Download className="h-4 w-4" /> 원본/마킹 이미지 다운로드
+            </button>
+          </div>
+          {onSave ? (
             <div className="flex shrink-0 gap-2">
               <button type="button" onClick={redraw} disabled={!dirty} className={`${button} bg-slate-800`}>
                 지우기
@@ -132,10 +146,30 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
                 마킹 저장
               </button>
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
     </div>
+  )
+}
+
+export function PhotoViewer({ photo, editable, onClose }: { photo: Photo; editable: boolean; onClose: () => void }) {
+  return (
+    <PhotoMarkupModal
+      load={() => getPhotoBlob(photo)}
+      fileName={photo.file_name}
+      onClose={onClose}
+      onSave={editable ? (blob) => replacePhotoBlob(photo, blob) : undefined}
+      onDelete={
+        editable
+          ? () => {
+              if (!confirm('이 사진을 삭제할까요? 되돌릴 수 없습니다.')) return
+              onClose()
+              deletePhotos([photo]).catch(toastError)
+            }
+          : undefined
+      }
+    />
   )
 }
 
@@ -148,19 +182,7 @@ export function PhotoThumb({ photo, className, editable }: { photo: Photo; class
       <button type="button" onClick={() => setOpen(true)} aria-label={photo.file_name} className={`overflow-hidden bg-slate-200 ${className}`}>
         {url ? <img src={url} alt="" className="h-full w-full object-cover" /> : null}
       </button>
-      {open ? (
-        <PhotoMarkupModal
-          load={() => getPhotoBlob(photo)}
-          fileName={photo.file_name}
-          onClose={() => setOpen(false)}
-          onSave={editable ? (blob) => replacePhotoBlob(photo, blob) : undefined}
-          onDelete={() => {
-            if (!confirm('이 사진을 삭제할까요? 되돌릴 수 없습니다.')) return
-            setOpen(false)
-            deletePhotos([photo]).catch(toastError)
-          }}
-        />
-      ) : null}
+      {open ? <PhotoViewer photo={photo} editable={editable} onClose={() => setOpen(false)} /> : null}
     </>
   )
 }

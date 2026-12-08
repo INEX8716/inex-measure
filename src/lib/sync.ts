@@ -49,10 +49,10 @@ async function pushEntry(e: QueueEntry): Promise<Outcome> {
     if (!record) return OK
     const { error } = await client.storage
       .from(PHOTO_BUCKET)
-      .upload(String(e.payload.storage_path), record.blob, { upsert: true, contentType: 'image/jpeg', cacheControl: '0' })
+      .upload(String(e.payload.storage_path), record.blob, { upsert: true, contentType: record.blob.type || 'application/octet-stream', cacheControl: '0' })
     if (!error) return OK
     const { status, statusCode } = error as { status?: number; statusCode?: string }
-    return failure(Number(statusCode) || status || 0, `사진 업로드 실패: ${error.message}`)
+    return failure(Number(statusCode) || status || 0, `파일 업로드 실패: ${error.message}`)
   }
   if (e.kind === 'removeFile') {
     const { error } = await client.storage.from(PHOTO_BUCKET).remove([String(e.payload.storage_path)])
@@ -158,7 +158,7 @@ async function flush(): Promise<boolean> {
 
 /* 서버 → 로컬 ---------------------------------------------------------------- */
 
-type ServerRow = { id: string; unit_id?: string }
+type ServerRow = { id: string; unit_id?: string | null }
 
 async function fetchAll(table: TableName): Promise<ServerRow[]> {
   const rows: ServerRow[] = []

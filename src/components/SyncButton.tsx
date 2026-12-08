@@ -7,7 +7,7 @@ import { toast, toastError } from '../lib/toast.ts'
 import { useQueue } from '../lib/useLive.ts'
 import { Modal, ModalButton } from './Modal.tsx'
 
-const TABLE_LABEL = { sites: '현장', units: '동·호수', measurements: '실측 행', photos: '사진' }
+const TABLE_LABEL = { sites: '현장', units: '동·호수', measurements: '실측 행', photos: '첨부파일' }
 const KIND_LABEL = { insert: '추가', patch: '수정', delete: '삭제', upload: '업로드', removeFile: '파일 삭제' }
 const describe = (e: QueueEntry) =>
   [TABLE_LABEL[e.table], KIND_LABEL[e.kind], e.payload.location ?? e.payload.name ?? e.payload.file_name].filter(Boolean).join(' · ')

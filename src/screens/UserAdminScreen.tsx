@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { ArrowLeft, Shield, Smartphone, Monitor, UserPlus, X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider.tsx'
 import { formatShortDateTime } from '../lib/format.ts'
@@ -93,16 +93,12 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
     void loadUsers()
   }, [loadUsers])
 
-  const counts = useMemo(
-    () => ({
-      total: users.length,
-      active: users.filter((user) => user.active).length,
-      field: users.filter((user) => user.role === 'FIELD').length,
-      office: users.filter((user) => user.role === 'OFFICE').length,
-      admin: users.filter((user) => user.role === 'SUPER_ADMIN').length,
-    }),
-    [users],
-  )
+  const activeUsers = users.filter((user) => user.active)
+  const suspendedUsers = users.filter((user) => !user.active)
+  const countOf = (role?: Role) => {
+    const list = users.filter((user) => !role || user.role === role)
+    return { value: list.length, suspended: list.filter((user) => !user.active).length }
+  }
 
   function openCreate() {
     setEditing(null)
@@ -206,6 +202,110 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
     }
   }
 
+  const userTable = (list: Profile[], emptyText: string) => (
+    <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <table className="w-full min-w-[820px] border-collapse text-left text-xs">
+        <thead>
+          <tr className="bg-slate-900 font-extrabold text-white">
+            <th className="p-3">아이디 (Login ID)</th>
+            <th className="p-3">사용자 이름</th>
+            <th className="p-3 text-center">부여 역할</th>
+            <th className="p-3">연락처</th>
+            <th className="p-3 text-center">계정 상태</th>
+            <th className="p-3 text-center">발급일</th>
+            <th className="p-3 text-right">관리</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-200">
+          {loading ? (
+            <tr>
+              <td colSpan={7} className="p-8 text-center text-xs font-bold text-slate-400">
+                불러오는 중...
+              </td>
+            </tr>
+          ) : list.length === 0 ? (
+            <tr>
+              <td colSpan={7} className="p-8 text-center text-xs font-bold text-slate-400">
+                {emptyText}
+              </td>
+            </tr>
+          ) : (
+            list.map((user) => {
+              const meta = ROLE_META[user.role]
+              const isSelf = user.id === current?.id
+              const disabled = busyId === user.id
+              return (
+                <tr key={user.id} className={user.active ? 'hover:bg-slate-50' : 'bg-slate-50'}>
+                  <td className="p-3 font-mono font-extrabold text-slate-900">
+                    {user.loginId}
+                    {isSelf ? (
+                      <span className="ml-1.5 rounded bg-indigo-100 px-1.5 py-0.5 font-sans text-[10px] text-indigo-800">
+                        현재 로그인
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="p-3 text-sm font-extrabold text-slate-900">{user.name}</td>
+                  <td className="p-3 text-center">
+                    <span className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap ${meta.badgeCls}`}>
+                      {meta.label}
+                    </span>
+                  </td>
+                  <td className="p-3 font-semibold text-slate-600 tabular-nums">{user.phone || '-'}</td>
+                  <td className="p-3 text-center">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                        user.active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'
+                      }`}
+                    >
+                      {user.active ? '사용중' : '사용정지'}
+                    </span>
+                  </td>
+                  <td className="p-3 text-center font-semibold text-slate-500 tabular-nums">
+                    {formatShortDateTime(user.createdAt)}
+                  </td>
+                  <td className="p-3 text-right">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => openEdit(user)}
+                        className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-extrabold text-slate-800 hover:bg-slate-200 disabled:opacity-50"
+                      >
+                        수정
+                      </button>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => void resetPassword(user)}
+                        className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
+                      >
+                        비번초기화
+                      </button>
+                      {isSelf ? null : (
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => void toggleActive(user)}
+                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap disabled:opacity-50 ${
+                            user.active
+                              ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                              : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                          }`}
+                        >
+                          {user.active ? '사용정지' : '활성화(복구)'}
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )
+            })
+          )}
+        </tbody>
+      </table>
+    </div>
+  )
+
   return (
     <main className="mx-auto w-full max-w-7xl flex-1 space-y-4 p-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -243,120 +343,32 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
-          { label: '전체 발급 계정', value: `${counts.total}명`, sub: `사용중 ${counts.active}명`, tone: 'text-slate-900' },
-          { label: '현장 실측자', value: `${counts.field}명`, sub: '모바일 실측 앱 전용', tone: 'text-indigo-700' },
-          { label: '사무실 접수원', value: `${counts.office}명`, sub: 'PC 접수·검수 전용', tone: 'text-emerald-700' },
-          { label: '총괄 관리자', value: `${counts.admin}명`, sub: '전체 메뉴 + ID 발급', tone: 'text-amber-700' },
+          { label: '전체 발급 계정', ...countOf(), sub: `사용중 ${activeUsers.length}명`, tone: 'text-slate-900' },
+          { label: '현장 실측자', ...countOf('FIELD'), sub: '모바일 실측 앱 전용', tone: 'text-indigo-700' },
+          { label: '사무실 접수원', ...countOf('OFFICE'), sub: 'PC 접수·검수 전용', tone: 'text-emerald-700' },
+          { label: '총괄 관리자', ...countOf('SUPER_ADMIN'), sub: '전체 메뉴 + ID 발급', tone: 'text-amber-700' },
         ].map((card) => (
           <div key={card.label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <p className="text-xs font-bold text-slate-500">{card.label}</p>
-            <p className={`mt-1 text-2xl font-extrabold tabular-nums ${card.tone}`}>{card.value}</p>
+            <p className={`mt-1 text-2xl font-extrabold tabular-nums ${card.tone}`}>
+              {card.value}명
+              {card.suspended > 0 ? (
+                <span className="ml-1.5 inline-block rounded-full bg-rose-100 px-2 py-0.5 align-middle text-[11px] text-rose-700">정지 {card.suspended}명</span>
+              ) : null}
+            </p>
             <p className="mt-0.5 text-[11px] font-medium text-slate-400">{card.sub}</p>
           </div>
         ))}
       </div>
 
-      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <table className="w-full min-w-[820px] border-collapse text-left text-xs">
-          <thead>
-            <tr className="bg-slate-900 font-extrabold text-white">
-              <th className="p-3">아이디 (Login ID)</th>
-              <th className="p-3">사용자 이름</th>
-              <th className="p-3 text-center">부여 역할</th>
-              <th className="p-3">연락처</th>
-              <th className="p-3 text-center">계정 상태</th>
-              <th className="p-3 text-center">발급일</th>
-              <th className="p-3 text-right">관리</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200">
-            {loading ? (
-              <tr>
-                <td colSpan={7} className="p-8 text-center text-xs font-bold text-slate-400">
-                  불러오는 중...
-                </td>
-              </tr>
-            ) : users.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="p-8 text-center text-xs font-bold text-slate-400">
-                  발급된 계정이 없습니다.
-                </td>
-              </tr>
-            ) : (
-              users.map((user) => {
-                const meta = ROLE_META[user.role]
-                const isSelf = user.id === current?.id
-                const disabled = busyId === user.id
-                return (
-                  <tr key={user.id} className={!user.active ? 'bg-slate-100/70 opacity-70' : 'hover:bg-slate-50'}>
-                    <td className="p-3 font-mono font-extrabold text-slate-900">
-                      {user.loginId}
-                      {isSelf ? (
-                        <span className="ml-1.5 rounded bg-indigo-100 px-1.5 py-0.5 font-sans text-[10px] text-indigo-800">
-                          현재 로그인
-                        </span>
-                      ) : null}
-                    </td>
-                    <td className="p-3 text-sm font-extrabold text-slate-900">{user.name}</td>
-                    <td className="p-3 text-center">
-                      <span className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap ${meta.badgeCls}`}>
-                        {meta.label}
-                      </span>
-                    </td>
-                    <td className="p-3 font-semibold text-slate-600 tabular-nums">{user.phone || '-'}</td>
-                    <td className="p-3 text-center">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
-                          user.active ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'
-                        }`}
-                      >
-                        {user.active ? '사용중' : '사용정지'}
-                      </span>
-                    </td>
-                    <td className="p-3 text-center font-semibold text-slate-500 tabular-nums">
-                      {formatShortDateTime(user.createdAt)}
-                    </td>
-                    <td className="p-3 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => openEdit(user)}
-                          className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-extrabold text-slate-800 hover:bg-slate-200 disabled:opacity-50"
-                        >
-                          수정
-                        </button>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => void resetPassword(user)}
-                          className="rounded-lg bg-slate-100 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-200 disabled:opacity-50"
-                        >
-                          비번초기화
-                        </button>
-                        {isSelf ? null : (
-                          <button
-                            type="button"
-                            disabled={disabled}
-                            onClick={() => void toggleActive(user)}
-                            className={`rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap disabled:opacity-50 ${
-                              user.active
-                                ? 'border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                                : 'bg-emerald-600 text-white hover:bg-emerald-700'
-                            }`}
-                          >
-                            {user.active ? '사용정지' : '활성화'}
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+      {userTable(activeUsers, '사용중인 계정이 없습니다.')}
+
+      {suspendedUsers.length > 0 ? (
+        <section className="space-y-2 pt-2">
+          <h2 className="text-sm font-extrabold text-slate-700">사용정지 계정 목록 ({suspendedUsers.length}명)</h2>
+          {userTable(suspendedUsers, '')}
+        </section>
+      ) : null}
 
       {editing !== undefined ? (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/75 p-0 backdrop-blur-sm sm:items-center sm:p-4">

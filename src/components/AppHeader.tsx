@@ -1,6 +1,7 @@
 import { LogOut, Monitor, Smartphone, Users } from 'lucide-react'
 import type { AppRoute } from '../lib/routes.ts'
 import { SyncButton } from './SyncButton.tsx'
+import { VersionButton } from './VersionButton.tsx'
 import { ROLE_META, type Profile } from '../types/profile.ts'
 
 type AppHeaderProps = {
@@ -77,14 +78,16 @@ export function AppHeader({ profile, route, onNavigate, onLogout }: AppHeaderPro
         )}
 
         <div className="flex items-center gap-1.5">
+        <VersionButton />
         <SyncButton />
         <button
           type="button"
           onClick={onLogout}
+          aria-label="계정전환"
           className="flex items-center gap-1 rounded-lg bg-rose-600/90 px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap text-white hover:bg-rose-600"
         >
           <LogOut className="h-3.5 w-3.5" />
-          계정전환
+          <span className="hidden sm:inline">계정전환</span>
         </button>
         </div>
       </div>

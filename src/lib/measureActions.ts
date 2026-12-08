@@ -1,8 +1,9 @@
 import { addPhotos, deleteMeasurements, deleteUnitRows, insertRows, localDb, patchRow } from './offlineDb.ts'
-import { newPhoto, photoFileName, safeNamePart } from './photo.ts'
+import { newPhoto, photoFileName, resizePhoto, safeNamePart } from './photo.ts'
 import { normalizeName, sameName } from './siteModel.ts'
 import { syncNow } from './sync.ts'
 import { dismissUndo, showUndo } from './toast.ts'
+import { classifyUpload, fileExt, isImageName, mimeOf } from '../utils/attachments.ts'
 import { newNamesOnly } from '../utils/unitNames.ts'
 import type { DraftItem, Measurement, Photo, Site, Unit } from '../types/measure.ts'
 import type { Profile } from '../types/profile.ts'
@@ -68,9 +69,9 @@ export async function confirmDeleteUnit(unit: Unit): Promise<boolean> {
   const rows = await db.measurements.where('unit_id').equals(unit.id).count()
   const photos = await db.photos.where('unit_id').equals(unit.id).count()
   const message = rows
-    ? `${current.name}의 실측 항목 ${rows}건과 사진이 모두 삭제됩니다. 삭제하시겠습니까?`
+    ? `${current.name}의 실측 항목 ${rows}건과 사진·첨부파일이 모두 삭제됩니다. 삭제하시겠습니까?`
     : photos
-      ? `${current.name}의 사진 ${photos}장이 함께 삭제됩니다. 삭제하시겠습니까?`
+      ? `${current.name}의 첨부파일 ${photos}개가 함께 삭제됩니다. 삭제하시겠습니까?`
       : `${current.name}를 삭제하시겠습니까?`
   if (!confirm(message)) return false
   dismissUndo() // 지운 호수의 항목을 되살리는 되돌리기가 남지 않게 한다
@@ -105,26 +106,50 @@ async function attachPhotos(site: Site, unit: Unit, row: Measurement, blobs: Blo
   await addPhotos(
     blobs.map((blob, i) => ({
       blob,
-      photo: newPhoto({
-        site_id: site.id,
-        unit_id: unit.id,
-        measurement_id: row.id,
-        file_name: photoFileName(site.site_name, unit.name, row.location, before + i + 1),
-        uploaded_by: profile.id,
-      }),
+      photo: newPhoto(
+        {
+          site_id: site.id,
+          unit_id: unit.id,
+          measurement_id: row.id,
+          file_name: photoFileName(site.site_name, unit.name, row.location, before + i + 1),
+        },
+        profile,
+      ),
     })),
   )
 }
 
 export async function addUnitPhoto(site: Site, unit: Unit, blob: Blob, no: number, profile: Profile): Promise<void> {
-  const photo = newPhoto({
-    site_id: site.id,
-    unit_id: unit.id,
-    measurement_id: null,
-    file_name: photoFileName(site.site_name, unit.name, '세대전체', no),
-    uploaded_by: profile.id,
-  })
+  const file_name = photoFileName(site.site_name, unit.name, '세대전체', no)
+  const photo = newPhoto({ site_id: site.id, unit_id: unit.id, measurement_id: null, file_name }, profile)
   await addPhotos([{ photo, blob }])
+}
+
+/** 사진·문서 여러 개를 첨부한다. 올릴 수 없는 파일은 errors로 돌려주고 나머지는 계속 올린다. */
+export async function addFiles(site: Site, unit: Unit | null, files: File[], profile: Profile): Promise<{ added: number; errors: unknown[] }> {
+  let added = 0
+  const errors: unknown[] = []
+  for (const file of files) {
+    try {
+      const image = classifyUpload(file) === 'image'
+      const cleanName = file.name.replace(/[\\/:*?"<>|]/g, '_')
+      if (image && unit) {
+        const saved = await localDb().photos.where('unit_id').equals(unit.id).toArray()
+        const no = saved.filter((p) => !p.measurement_id && isImageName(p.file_name)).length + 1
+        await addUnitPhoto(site, unit, await resizePhoto(file), no, profile)
+      } else {
+        // 휴대폰에서 고른 파일은 나중에 접근이 끊길 수 있어 내용을 바로 읽어 둔다
+        const blob = image ? await resizePhoto(file) : new Blob([await file.arrayBuffer()], { type: mimeOf(file.name) })
+        const file_name = image ? cleanName.replace(/\.[^.]*$/, '') + '.jpg' : cleanName
+        const fields = { site_id: site.id, unit_id: unit?.id ?? null, measurement_id: null, file_name }
+        await addPhotos([{ photo: newPhoto(fields, profile, fileExt(file_name)), blob }])
+      }
+      added += 1
+    } catch (error) {
+      errors.push(error)
+    }
+  }
+  return { added, errors }
 }
 
 export async function addItems(

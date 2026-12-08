@@ -44,6 +44,8 @@ create table if not exists public.sites (
   updated_at timestamptz not null default now()
 );
 
+alter table public.sites add column if not exists deleted_at timestamptz; -- 값이 있으면 휴지통
+
 create table if not exists public.units (
   id uuid primary key default gen_random_uuid(),
   site_id uuid not null references public.sites (id) on delete cascade,
@@ -90,6 +92,10 @@ create table if not exists public.photos (
 );
 -- 마킹으로 사진이 덮어써졌을 때 다른 기기가 새 사진을 다시 받도록 하는 버전 값
 alter table public.photos add column if not exists updated_at timestamptz not null default now();
+-- 올린 사람. unit_id가 없으면 현장 공용 첨부파일
+alter table public.photos add column if not exists uploader_name text;
+alter table public.photos add column if not exists uploader_role text;
+alter table public.photos alter column unit_id drop not null;
 
 create table if not exists public.edit_logs (
   id uuid primary key default gen_random_uuid(),
@@ -159,7 +165,7 @@ language sql stable security definer set search_path = public as
 $$ select exists (
      select 1 from public.sites
      where id = target_site_id and org_id = public.get_my_org_id()
-       and (public.is_office() or not locked)) $$;
+       and (public.is_office() or (not locked and deleted_at is null))) $$;
 
 -- 사진 경로는 항상 '<site_id>/<photo_id>.jpg'
 create or replace function public.photo_path_site(path text) returns uuid
@@ -203,8 +209,8 @@ create policy sites_field_insert on public.sites for insert to authenticated
   with check (org_id = public.get_my_org_id() and public.get_my_role() = 'FIELD'
               and origin_type = '임시등록' and not locked);
 create policy sites_field_update on public.sites for update to authenticated
-  using (org_id = public.get_my_org_id() and public.get_my_role() = 'FIELD' and not locked)
-  with check (org_id = public.get_my_org_id() and public.get_my_role() = 'FIELD' and not locked);
+  using (org_id = public.get_my_org_id() and public.get_my_role() = 'FIELD' and not locked and deleted_at is null)
+  with check (org_id = public.get_my_org_id() and public.get_my_role() = 'FIELD' and not locked and deleted_at is null);
 
 create policy units_select on public.units for select to authenticated using (public.is_my_site(site_id));
 create policy units_write on public.units for all to authenticated
@@ -240,6 +246,7 @@ begin
 
   select * into v_site from public.sites where id = p_site_id and org_id = public.get_my_org_id() for update;
   if not found then raise exception '현장을 찾을 수 없습니다.'; end if;
+  if v_site.deleted_at is not null then raise exception '사무실에서 삭제한(휴지통) 현장입니다.'; end if;
   if v_site.locked then raise exception '접수완료(잠금)된 현장입니다.'; end if;
 
   v_round := v_site.submission_round + 1;

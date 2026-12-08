@@ -25,5 +25,10 @@ async function loadBundles(): Promise<SiteBundle[]> {
 }
 const loadQueue = () => localDb().syncQueue.toArray()
 
-export const useBundles = (): SiteBundle[] | undefined => useLive(loadBundles)
+const loadActive = async () => (await loadBundles()).filter((b) => !b.site.deleted_at)
+const loadTrash = async () => (await loadBundles()).filter((b) => b.site.deleted_at)
+
+/** 휴지통에 있는 현장은 빠진다 */
+export const useBundles = (): SiteBundle[] | undefined => useLive(loadActive)
+export const useTrash = (): SiteBundle[] => useLive(loadTrash) ?? []
 export const useQueue = (): QueueEntry[] => useLive(loadQueue) ?? []

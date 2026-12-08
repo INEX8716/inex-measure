@@ -1,4 +1,4 @@
-import { forgetSite, localDb } from './offlineDb.ts'
+import { deletePhotos, forgetSite, localDb } from './offlineDb.ts'
 import { callRpc, sb } from './supabase.ts'
 import { PHOTO_BUCKET, syncNow } from './sync.ts'
 import { dismissUndo, toast, toastError } from './toast.ts'
@@ -26,19 +26,24 @@ export async function toggleLock(site: Site): Promise<void> {
 const OFFLINE = '인터넷 연결을 확인해 주세요.'
 const isNetworkError = (message: string) => !navigator.onLine || /fetch|network/i.test(message)
 
+/** 서버에 바로 반영하고 결과를 받아 온다 (오프라인 큐를 거치지 않음) */
+async function updateSite(site: Site, patch: Partial<Site>): Promise<void> {
+  const { data, error } = await sb()
+    .from('sites')
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq('id', site.id)
+    .select('id')
+  if (error?.code === '23514' || error?.code === 'PGRST204') throw new Error('DB 업데이트가 필요합니다. 안내받은 SQL을 Supabase SQL Editor에서 실행해 주세요.')
+  if (error) throw new Error(isNetworkError(error.message) ? OFFLINE : error.message)
+  if (!data.length) throw new Error('현장을 찾을 수 없거나 권한이 없습니다.')
+  await syncNow('full')
+}
+
 export async function setSiteApproval(site: Site, approve: boolean): Promise<void> {
   if (!approve && !confirm(`'${site.site_name}' 현장의 정식승인을 취소하고 임시등록으로 되돌릴까요?`)) return
   try {
     await syncNow('flush')
-    const { data, error } = await sb()
-      .from('sites')
-      .update({ origin_type: approve ? '현장등록(승인)' : '임시등록', updated_at: new Date().toISOString() })
-      .eq('id', site.id)
-      .select('id')
-    if (error?.code === '23514') throw new Error('DB 업데이트가 필요합니다. 20261208090000_site_origin.sql을 SQL Editor에서 실행해 주세요.')
-    if (error) throw new Error(isNetworkError(error.message) ? OFFLINE : error.message)
-    if (!data.length) throw new Error('현장을 찾을 수 없거나 권한이 없습니다.')
-    await syncNow('full')
+    await updateSite(site, { origin_type: approve ? '현장등록(승인)' : '임시등록' })
     toast(
       approve ? `'${site.site_name}' 현장이 정식승인되었습니다.` : `'${site.site_name}' 현장이 임시등록으로 되돌려졌습니다.`,
       approve ? 'success' : 'warning',
@@ -62,31 +67,74 @@ async function removeSitePhotos(siteId: string): Promise<void> {
   }
 }
 
-/** 확인을 받고 현장을 영구 삭제한다. 삭제했으면 true. */
-export async function deleteSite(site: Site): Promise<boolean> {
+async function siteCounts(siteId: string): Promise<string> {
+  await syncNow('full') // 확인창에 최신 건수를 보여 준다
+  const db = localDb()
+  const [units, rows, files] = await Promise.all([
+    db.units.where('site_id').equals(siteId).count(),
+    db.measurements.where('site_id').equals(siteId).count(),
+    db.photos.where('site_id').equals(siteId).count(),
+  ])
+  return `세대 ${units}개, 실측 ${rows}건, 첨부파일 ${files}개`
+}
+
+/** 확인을 받고 현장을 휴지통으로 옮긴다. 옮겼으면 true. */
+export async function trashSite(site: Site): Promise<boolean> {
   try {
     if (!navigator.onLine) throw new Error(OFFLINE)
-    await syncNow('full') // 확인창에 최신 건수를 보여 준다
-    const db = localDb()
-    const [units, rows, photos] = await Promise.all([
-      db.units.where('site_id').equals(site.id).count(),
-      db.measurements.where('site_id').equals(site.id).count(),
-      db.photos.where('site_id').equals(site.id).count(),
-    ])
-    if (!confirm(`현장 '${site.site_name}'과 연결된 세대 ${units}개, 실측 ${rows}건, 사진 ${photos}장이 영구 삭제됩니다. 삭제하시겠습니까?`)) return false
-
-    await removeSitePhotos(site.id)
-    const { data, error } = await sb().from('sites').delete().eq('id', site.id).select('id')
-    if (error) throw new Error(isNetworkError(error.message) ? OFFLINE : error.message)
-    if (!data.length) throw new Error('이미 삭제되었거나 삭제할 권한이 없는 현장입니다.')
+    const counts = await siteCounts(site.id)
+    if (!confirm(`현장 '${site.site_name}' (${counts})을 휴지통으로 옮길까요?\n휴지통에서 다시 복구할 수 있습니다.`)) return false
+    await updateSite(site, { deleted_at: new Date().toISOString() })
     dismissUndo()
-    await forgetSite(site.id)
-    await syncNow('full')
-    toast('현장이 삭제되었습니다.', 'success')
+    toast(`'${site.site_name}' 현장을 휴지통으로 옮겼습니다.`, 'success')
     return true
   } catch (error) {
     toastError(error)
     return false
+  }
+}
+
+export async function restoreSite(site: Site): Promise<void> {
+  try {
+    await updateSite(site, { deleted_at: null })
+    toast(`'${site.site_name}' 현장을 복구했습니다.`, 'success')
+  } catch (error) {
+    toastError(error)
+  }
+}
+
+/** 휴지통의 현장을 사진·첨부파일까지 영구 삭제한다 */
+export async function purgeSite(site: Site): Promise<void> {
+  try {
+    if (!navigator.onLine) throw new Error(OFFLINE)
+    const counts = await siteCounts(site.id)
+    const latest = await localDb().sites.get(site.id)
+    if (!latest?.deleted_at) throw new Error('다른 사람이 이미 복구했거나 삭제한 현장입니다.')
+    if (!confirm(`현장 '${site.site_name}'과 연결된 ${counts}가 영구 삭제됩니다. 복구할 수 없습니다. 삭제하시겠습니까?`)) return
+    await removeSitePhotos(site.id)
+    const { data, error } = await sb().from('sites').delete().eq('id', site.id).select('id')
+    if (error) throw new Error(isNetworkError(error.message) ? OFFLINE : error.message)
+    if (!data.length) throw new Error('이미 삭제되었거나 삭제할 권한이 없는 현장입니다.')
+    await forgetSite(site.id)
+    await syncNow('full')
+    toast('현장이 영구 삭제되었습니다.', 'success')
+  } catch (error) {
+    toastError(error)
+  }
+}
+
+/** 확인을 받고 현장의 첨부파일을 모두 삭제한다 */
+export async function deleteAllFiles(site: Site): Promise<void> {
+  try {
+    if (navigator.onLine) await syncNow('full')
+    const photos = await localDb().photos.where('site_id').equals(site.id).toArray()
+    if (!photos.length) return toast('삭제할 첨부파일이 없습니다.', 'warning')
+    if (!confirm(`'${site.site_name}' 현장의 첨부파일 ${photos.length}개(사진·문서)를 모두 삭제할까요? 되돌릴 수 없습니다.`)) return
+    dismissUndo()
+    await deletePhotos(photos)
+    toast(`첨부파일 ${photos.length}개를 삭제했습니다.`, 'success')
+  } catch (error) {
+    toastError(error)
   }
 }
 

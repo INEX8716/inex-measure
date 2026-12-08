@@ -1,13 +1,14 @@
-import { Bell, FileSpreadsheet, PlusCircle, Search } from 'lucide-react'
+import { Bell, FileSpreadsheet, PlusCircle, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { ApprovalButton, OriginBadge } from '../components/OriginBadge.tsx'
 import { SiteModal } from '../components/SiteModal.tsx'
 import { StatusBadge } from '../components/StatusBadge.tsx'
+import { TrashTable } from '../components/TrashTable.tsx'
 import { formatShortDateTime } from '../lib/format.ts'
 import type { NotificationsApi } from '../lib/notifications.ts'
-import { deleteSite, downloadExcel, toggleLock } from '../lib/officeActions.ts'
+import { downloadExcel, toggleLock, trashSite } from '../lib/officeActions.ts'
 import { siteTotals } from '../lib/siteModel.ts'
-import { useBundles } from '../lib/useLive.ts'
+import { useBundles, useTrash } from '../lib/useLive.ts'
 import type { Site } from '../types/measure.ts'
 
 type OfficeBoardProps = {
@@ -19,6 +20,8 @@ const FILTERS = ['전체', '접수대기', '접수완료(잠금)'] as const
 
 export function OfficeBoard({ notifications, onOpenDetail }: OfficeBoardProps) {
   const bundles = useBundles()
+  const trash = useTrash()
+  const [showTrash, setShowTrash] = useState(false)
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('전체')
   const [search, setSearch] = useState('')
   const [selected, setSelected] = useState<string[]>([])
@@ -39,7 +42,7 @@ export function OfficeBoard({ notifications, onOpenDetail }: OfficeBoardProps) {
 
   async function remove(site: Site) {
     setDeleting(site.id)
-    await deleteSite(site)
+    await trashSite(site)
     setDeleting(null)
   }
 
@@ -122,12 +125,22 @@ export function OfficeBoard({ notifications, onOpenDetail }: OfficeBoardProps) {
             <button
               key={f}
               type="button"
-              onClick={() => setFilter(f)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-extrabold ${filter === f ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+              onClick={() => {
+                setFilter(f)
+                setShowTrash(false)
+              }}
+              className={`rounded-xl px-3 py-1.5 text-xs font-extrabold ${!showTrash && filter === f ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
             >
               {f}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setShowTrash(true)}
+            className={`flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-extrabold whitespace-nowrap ${showTrash ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+          >
+            <Trash2 className="h-3.5 w-3.5" /> 휴지통 ({trash.length})
+          </button>
         </div>
         <div className="relative w-full sm:w-72">
           <Search className="absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -140,7 +153,8 @@ export function OfficeBoard({ notifications, onOpenDetail }: OfficeBoardProps) {
         </div>
       </div>
 
-      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+      {showTrash ? <TrashTable bundles={trash} /> : null}
+      <div className={`overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm ${showTrash ? 'hidden' : ''}`}>
         <table className="w-full min-w-[960px] border-collapse text-left text-xs">
           <thead>
             <tr className="bg-slate-900 font-extrabold text-white">

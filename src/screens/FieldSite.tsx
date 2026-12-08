@@ -1,23 +1,25 @@
-import { Camera, ChevronLeft, Image, Lock, Mic, Pencil, Pin, PlusCircle, Send, Trash2 } from 'lucide-react'
+import { Camera, ChevronLeft, Image, Lock, Mic, Paperclip, Pencil, Pin, PlusCircle, Send, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { MultiSheet } from '../components/field/MultiSheet.tsx'
 import { SingleSheet } from '../components/field/SingleSheet.tsx'
 import { AddUnitModal, CopyUnitModal, RenameUnitModal, SubmitModal } from '../components/field/UnitModals.tsx'
+import { FilesModal } from '../components/field/FilesModal.tsx'
 import { VoiceModal } from '../components/field/VoiceModal.tsx'
 import { PhotoThumb } from '../components/PhotoMarkupModal.tsx'
 import { SiteModal } from '../components/SiteModal.tsx'
 import { addUnitPhoto, confirmDeleteUnit } from '../lib/measureActions.ts'
 import { patchRow } from '../lib/offlineDb.ts'
 import { resizePhoto } from '../lib/photo.ts'
-import { changedOptions, outOfLimit, sameName, siteTotals, type SiteBundle, type UnitBundle } from '../lib/siteModel.ts'
+import { changedOptions, outOfLimit, sameName, sharedFiles, siteTotals, unitDocs, type SiteBundle, type UnitBundle } from '../lib/siteModel.ts'
 import { toast, toastError } from '../lib/toast.ts'
 import { speak } from '../lib/tts.ts'
 import { DEFAULT_OPTIONS, UNIT_STATUSES, type DraftItem, type Measurement, type Site, type UnitStatus } from '../types/measure.ts'
 import type { Profile } from '../types/profile.ts'
+import { isImageName } from '../utils/attachments.ts'
 import type { VoiceResult } from '../utils/voiceParser.ts'
 
 type Sheet =
-  | { kind: 'voice' | 'manual' | 'options' | 'submit' | 'addUnit' | 'copyUnit' }
+  | { kind: 'voice' | 'manual' | 'options' | 'submit' | 'addUnit' | 'copyUnit' | 'files' }
   | { kind: 'renameUnit'; unit: UnitBundle }
   | { kind: 'edit'; rowId: string }
   | { kind: 'result'; result: VoiceResult }
@@ -39,7 +41,8 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
   const lastUnitName = unit?.name ?? null
   const defaults = { ...DEFAULT_OPTIONS, ...site.default_options }
   const rows = unit?.measurements.filter((m) => !mineOnly || m.measurer_id === profile.id) ?? []
-  const unitPhotos = unit?.photos.filter((p) => !p.measurement_id) ?? []
+  const unitPhotos = unit?.photos.filter((p) => !p.measurement_id && isImageName(p.file_name)) ?? []
+  const fileCount = sharedFiles(bundle).length + unitDocs(unit).length
   const totals = siteTotals(bundle)
   const close = () => setSheet(null)
 
@@ -161,8 +164,18 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
           onDelete={() => void removeUnit(unit)}
           onCopy={() => setSheet({ kind: 'copyUnit' })}
           onPhoto={(file) => void uploadUnitPhoto(file)}
+          fileCount={fileCount}
+          onFiles={() => setSheet({ kind: 'files' })}
         />
-      ) : null}
+      ) : (
+        <button
+          type="button"
+          onClick={() => setSheet({ kind: 'files' })}
+          className="flex shrink-0 items-center gap-1 border-b border-slate-200 bg-slate-100 px-3 py-2.5 text-[11px] font-extrabold text-indigo-700"
+        >
+          <Paperclip className="h-3.5 w-3.5" /> 현장 첨부파일 ({fileCount})
+        </button>
+      )}
 
       <div className="flex-1 space-y-2.5 overflow-y-auto p-3 pb-28">
         {rows.length === 0 ? (
@@ -239,11 +252,13 @@ type FieldSheetsProps = {
 function FieldSheets({ sheet, bundle, unit, defaults, lastUnitName, profile, close, selectUnit, openVoice, onVoiceResult }: FieldSheetsProps) {
   if (!sheet) return null
   // 입력 도중 사무실이 잠그면 편집 창을 닫고 읽기전용으로 전환한다 (조회용 창은 유지)
-  if (bundle.site.locked && sheet.kind !== 'options' && sheet.kind !== 'edit') return null
+  if (bundle.site.locked && !['options', 'edit', 'files'].includes(sheet.kind)) return null
 
   switch (sheet.kind) {
     case 'options':
       return <SiteModal office={false} site={bundle.site} onClose={close} />
+    case 'files':
+      return <FilesModal bundle={bundle} unit={unit} profile={profile} onClose={close} />
     case 'submit':
       return <SubmitModal bundle={bundle} profile={profile} onClose={close} />
     case 'addUnit':
@@ -312,10 +327,12 @@ type UnitBarProps = {
   onToggleMine: () => void
   onCopy: () => void
   onPhoto: (file: File | undefined) => void
+  fileCount: number
+  onFiles: () => void
 }
 
-function UnitBar({ unit, locked, mineOnly, canCopy, deleting, onRename, onDelete, onToggleMine, onCopy, onPhoto }: UnitBarProps) {
-  const photos = unit.photos.filter((p) => !p.measurement_id)
+function UnitBar({ unit, locked, mineOnly, canCopy, deleting, onRename, onDelete, onToggleMine, onCopy, onPhoto, fileCount, onFiles }: UnitBarProps) {
+  const photos = unit.photos.filter((p) => !p.measurement_id && isImageName(p.file_name))
   const qty = unit.measurements.reduce((s, m) => s + m.quantity, 0)
   const chip = 'rounded-lg border px-2 py-1.5 text-[11px] font-extrabold whitespace-nowrap'
   return (
@@ -367,6 +384,9 @@ function UnitBar({ unit, locked, mineOnly, canCopy, deleting, onRename, onDelete
               }}
             />
           </label>
+          <button type="button" onClick={onFiles} className={`${chip} flex shrink-0 items-center gap-1 border-indigo-200 bg-white text-indigo-700`}>
+            <Paperclip className="h-3.5 w-3.5" /> 파일첨부({fileCount})
+          </button>
           {photos.map((p) => (
             <PhotoThumb key={p.id} photo={p} editable={!locked} className="h-8 w-8 shrink-0 rounded-lg border-2 border-indigo-400" />
           ))}
