@@ -1,7 +1,9 @@
-import { Download, Trash2, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { Download, Hand, Pencil, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { canvasToJpeg, getPhotoBlob, loadImage, usePhotoUrl } from '../lib/photo.ts'
 import { deletePhotos, replacePhotoBlob } from '../lib/offlineDb.ts'
+import { usePhotoCanvas } from '../lib/usePhotoCanvas.ts'
 import { toast, toastError } from '../lib/toast.ts'
 import type { Photo } from '../types/measure.ts'
 import { downloadBlob } from '../utils/download.ts'
@@ -15,28 +17,11 @@ type MarkupProps = {
   onDelete?: () => void
 }
 
-/** 사진 확대 + 손가락/마우스 빨간 마킹 */
+/** 대화면 사진 보기: 휠·핀치 확대, 화면 이동, 빨간 펜 마킹 */
 export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: MarkupProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
-  const imageRef = useRef<HTMLImageElement | null>(null)
+  const { canvasRef, areaRef, view, mode, setMode, dirty, panning, setImage, clear, ...zoom } = usePhotoCanvas(!!onSave)
   const loadRef = useRef(load)
   const [status, setStatus] = useState<'loading' | 'ready' | 'saving' | string>('loading')
-  const [dirty, setDirty] = useState(false)
-
-  const redraw = useCallback(() => {
-    const canvas = canvasRef.current
-    const img = imageRef.current
-    if (!canvas || !img) return
-    canvas.width = img.naturalWidth
-    canvas.height = img.naturalHeight
-    const ctx = canvas.getContext('2d')!
-    ctx.drawImage(img, 0, 0)
-    ctx.strokeStyle = '#ef4444'
-    ctx.lineWidth = Math.max(4, Math.round(img.naturalWidth / 120))
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    setDirty(false)
-  }, [])
 
   useEffect(() => {
     let active = true
@@ -46,8 +31,7 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
       .then(
         (img) => {
           if (!active) return
-          imageRef.current = img
-          redraw()
+          setImage(img)
           setStatus('ready')
         },
         (e: Error) => active && setStatus(e.message),
@@ -55,29 +39,7 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
     return () => {
       active = false
     }
-  }, [redraw])
-
-  const point = (e: PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect()
-    return [
-      (e.clientX - rect.left) * (e.currentTarget.width / rect.width),
-      (e.clientY - rect.top) * (e.currentTarget.height / rect.height),
-    ] as const
-  }
-  const start = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (!onSave || status !== 'ready') return
-    e.currentTarget.setPointerCapture(e.pointerId)
-    const ctx = e.currentTarget.getContext('2d')!
-    ctx.beginPath()
-    ctx.moveTo(...point(e))
-    setDirty(true)
-  }
-  const move = (e: PointerEvent<HTMLCanvasElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return
-    const ctx = e.currentTarget.getContext('2d')!
-    ctx.lineTo(...point(e))
-    ctx.stroke()
-  }
+  }, [setImage])
 
   async function save() {
     if (!onSave || !canvasRef.current) return
@@ -103,10 +65,12 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
   }
 
   const button = 'rounded-xl px-3 py-2 text-xs font-extrabold disabled:opacity-40'
-  return (
-    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/90 p-3">
-      <div className="flex max-h-[94dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 text-white shadow-2xl">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+  const tool = 'flex min-h-9 items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-extrabold whitespace-nowrap disabled:opacity-40'
+  const ready = status === 'ready' || status === 'saving'
+  return createPortal(
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/90">
+      <div className="flex h-[90dvh] w-[95vw] max-w-5xl flex-col overflow-hidden rounded-3xl border border-slate-700 bg-slate-900 text-white shadow-2xl">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-2">
           <div className="min-w-0">
             <h3 className="text-sm font-extrabold">사진 보기{onSave ? ' · 손글씨 마킹' : ''}</h3>
             <p className="truncate text-[11px] text-slate-400">{fileName}</p>
@@ -115,18 +79,46 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="flex min-h-40 flex-1 items-center justify-center overflow-hidden bg-black p-3">
-          {status === 'ready' || status === 'saving' ? null : (
-            <p className="text-xs font-bold text-slate-400">{status === 'loading' ? '사진 불러오는 중...' : status}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
+          {onSave ? (
+            <div className="flex rounded-xl bg-slate-800 p-0.5">
+              <button type="button" aria-pressed={mode === 'pen'} onClick={() => setMode('pen')} className={`${tool} ${mode === 'pen' ? 'bg-rose-600' : 'text-slate-300'}`}>
+                <Pencil className="h-4 w-4" /> 펜 마킹
+              </button>
+              <button type="button" aria-pressed={mode === 'pan'} onClick={() => setMode('pan')} className={`${tool} ${mode === 'pan' ? 'bg-indigo-600' : 'text-slate-300'}`}>
+                <Hand className="h-4 w-4" /> 화면 이동
+              </button>
+            </div>
+          ) : null}
+          <div className="ml-auto flex items-center gap-1">
+            <button type="button" aria-label="축소" disabled={!zoom.canZoomOut} onClick={zoom.zoomOut} className={`${tool} bg-slate-800`}>
+              <ZoomOut className="h-4 w-4" />
+            </button>
+            <button type="button" title="100%로 초기화" onClick={zoom.resetView} className={`${tool} w-14 bg-slate-800 tabular-nums`}>
+              {Math.round(view.scale * 100)}%
+            </button>
+            <button type="button" aria-label="확대" disabled={!zoom.canZoomIn} onClick={zoom.zoomIn} className={`${tool} bg-slate-800`}>
+              <ZoomIn className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        <div
+          ref={areaRef}
+          {...(status === 'ready' ? zoom.areaHandlers : {})}
+          className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-black select-none ${panning ? 'cursor-grabbing' : mode === 'pan' ? 'cursor-grab' : 'cursor-crosshair'}`}
+        >
+          {ready ? null : (
+            <p className="absolute inset-0 flex items-center justify-center text-xs font-bold text-slate-400">
+              {status === 'loading' ? '사진 불러오는 중...' : status}
+            </p>
           )}
           <canvas
             ref={canvasRef}
-            onPointerDown={start}
-            onPointerMove={move}
-            className={`max-h-[62dvh] max-w-full touch-none rounded-xl ${onSave ? 'cursor-crosshair' : ''} ${status === 'ready' || status === 'saving' ? '' : 'hidden'}`}
+            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
+            className={`pointer-events-none absolute inset-0 m-auto max-h-full max-w-full ${view.smooth ? 'transition-transform duration-100' : ''} ${ready ? '' : 'invisible'}`}
           />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 p-2.5">
           <div className="flex flex-wrap gap-2">
             {onDelete ? (
               <button type="button" onClick={onDelete} className={`${button} flex items-center gap-1 bg-slate-800 text-rose-300`}>
@@ -139,7 +131,7 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
           </div>
           {onSave ? (
             <div className="flex shrink-0 gap-2">
-              <button type="button" onClick={redraw} disabled={!dirty} className={`${button} bg-slate-800`}>
+              <button type="button" onClick={clear} disabled={!dirty} className={`${button} bg-slate-800`}>
                 지우기
               </button>
               <button type="button" onClick={() => void save()} disabled={!dirty || status !== 'ready'} className={`${button} bg-rose-600`}>
@@ -149,7 +141,8 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
           ) : null}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
