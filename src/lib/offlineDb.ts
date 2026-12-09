@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie'
-import type { Measurement, Photo, Site, Unit } from '../types/measure.ts'
+import type { DraftItem, Measurement, Photo, Site, Unit } from '../types/measure.ts'
+import type { UnitTarget } from '../utils/voiceParser.ts'
 
 /**
  * 모든 화면은 이 IndexedDB만 읽고, 모든 쓰기는 여기에 먼저 저장한 뒤 syncQueue에 쌓는다.
@@ -23,6 +24,20 @@ export type QueueEntry = {
 /** version은 photos.updated_at. 다르면 서버에서 다시 받는다. */
 export type PhotoBlob = { id: string; blob: Blob; version: string }
 
+/** 저장 전 입력 내용. 이 기기에만 있고 서버로 보내지 않는다. */
+export type SheetDraft = {
+  id: string
+  site_id: string
+  kind: 'single' | 'multi'
+  /** 기존 실측 행을 고치던 중이면 그 행 */
+  row_id: string | null
+  target: UnitTarget
+  items: DraftItem[]
+  photos: Blob[]
+  rawText: string
+  saved_at: string
+}
+
 class LocalDb extends Dexie {
   sites!: Table<Site, string>
   units!: Table<Unit, string>
@@ -30,6 +45,7 @@ class LocalDb extends Dexie {
   photos!: Table<Photo, string>
   photoBlobs!: Table<PhotoBlob, string>
   syncQueue!: Table<QueueEntry, number>
+  drafts!: Table<SheetDraft, string>
 
   constructor(userId: string) {
     super(`inex-measure-${userId}`)
@@ -41,6 +57,7 @@ class LocalDb extends Dexie {
       photoBlobs: 'id',
       syncQueue: '++seq, rowId, table',
     })
+    this.version(2).stores({ drafts: 'id, site_id' })
   }
 
   rows<T extends TableName>(name: T): Table<Tables[T], string> {
@@ -106,9 +123,11 @@ export function patchRow<T extends TableName>(table: T, id: string, patch: Parti
 /** 사진 행은 서버에서 cascade로 지워진다. 되돌리기를 위해 사진 파일 자체는 남겨 둔다. */
 export function deleteMeasurements(ids: string[]): Promise<void> {
   return write(async (db) => {
+    const rows = await db.measurements.bulkGet(ids)
     await db.measurements.bulkDelete(ids)
     await db.photos.where('measurement_id').anyOf(ids).delete()
-    await db.syncQueue.bulkAdd(ids.map((id) => entry('delete', 'measurements', id)))
+    await db.drafts.filter((d) => !!d.row_id && ids.includes(d.row_id)).delete()
+    await db.syncQueue.bulkAdd(ids.map((id, i) => entry('delete', 'measurements', id, rows[i] ? { site_id: rows[i].site_id } : {})))
   })
 }
 
@@ -147,6 +166,7 @@ export function forgetSite(siteId: string): Promise<void> {
     await db.photos.bulkDelete(photoIds)
     await db.measurements.bulkDelete(rowIds)
     await db.units.bulkDelete(unitIds)
+    await db.drafts.where('site_id').equals(siteId).delete()
     await db.sites.delete(siteId)
   })
 }
@@ -178,7 +198,7 @@ export function deletePhotos(photos: Photo[]): Promise<void> {
       await db.photos.delete(photo.id)
       await db.photoBlobs.delete(photo.id)
       await db.syncQueue.where('rowId').equals(photo.id).and((e) => e.kind === 'upload').delete()
-      await db.syncQueue.add(entry('delete', 'photos', photo.id))
+      await db.syncQueue.add(entry('delete', 'photos', photo.id, { site_id: photo.site_id }))
       await db.syncQueue.add(entry('removeFile', 'photos', photo.id, { storage_path: photo.storage_path }))
     }
   })

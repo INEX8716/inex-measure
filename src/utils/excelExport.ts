@@ -63,6 +63,12 @@ function populateOrderSheet(ws: Worksheet, bundle: SiteBundle): void {
   })
 
   const { rows, grandTotal } = aggregateRows(bundle)
+  const unverifiedQty = rows.reduce((s, r) => s + r.unverifiedQty, 0)
+  if (unverifiedQty) {
+    const cell = ws.getCell('A5')
+    cell.value = `※ 현장에서 확인하지 않은(미검토) 수량 ${unverifiedQty}개 포함 — 주황색 행을 확인하세요.`
+    cell.font = { bold: true, size: 10, color: { argb: 'FFDC2626' } }
+  }
   rows.forEach((r, idx) => {
     const row = ws.getRow(DATA_START + idx)
     const first = idx === 0
@@ -86,6 +92,7 @@ function populateOrderSheet(ws: Worksheet, bundle: SiteBundle): void {
       cell.border = BORDER
       if (c === 17) cell.fill = fill('FFFEF3C7')
       if (c >= 20) cell.fill = fill('FFFEF9C3')
+      if (r.unverifiedQty) cell.fill = fill('FFFDBA74')
     })
   })
   if (rows.length === 0) return
@@ -138,7 +145,7 @@ function populateDetailSheet(ws: Worksheet, { site, units }: SiteBundle): void {
     [
       '동·호수', '세대상태', '위치', '실측 L', '실측 H', '제작 L', '제작 H', '수량',
       '캡색상', '색상', '캡타입', '내/외/고정', '돌기/스틱', '체결방식', '개폐방향',
-      '피스', '로프', '구/신', '3면/4면', '특기사항', '실측자', '입력시각', '차수', '사진파일명',
+      '피스', '로프', '구/신', '3면/4면', '특기사항', '실측자', '입력시각', '차수', '사진파일명', '검토',
     ],
     'FF1E293B',
     14,
@@ -153,6 +160,7 @@ function populateDetailSheet(ws: Worksheet, { site, units }: SiteBundle): void {
         m.pis ?? '', m.rope ?? '', o.oldNew, o.frameSide, m.remarks ?? '',
         m.measurer_name, formatShortDateTime(m.updated_at), m.submission_round ? `${m.submission_round}차` : '미전송',
         u.photos.filter((p) => p.measurement_id === m.id).map((p) => p.file_name).join(', '),
+        m.is_verified ? '' : '미검토',
       ])
     }
   }

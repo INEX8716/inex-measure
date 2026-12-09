@@ -24,7 +24,7 @@ export type ManageUsersRequest =
   | {
       action: 'reset_password'
       userId: string
-      password?: string
+      password: string
     }
   | {
       action: 'toggle_active'

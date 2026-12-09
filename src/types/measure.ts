@@ -36,6 +36,8 @@ export type Site = {
   default_options: ScreenOptions
   /** 값이 있으면 휴지통에 있는 현장 */
   deleted_at?: string | null
+  /** 담당 실측자. 실측자는 여기에 있는 현장만 볼 수 있다 */
+  assignee_ids?: string[]
   created_by: string | null
   created_at: string
   updated_at: string
@@ -50,7 +52,10 @@ export type Unit = {
   created_at: string
 }
 
-export type Snapshot = { width_l: number; height_h: number; quantity: number; remarks: string }
+/** 이전 버전이 남긴 값에는 위치·옵션·피스·로프가 없다 */
+export type Snapshot = { width_l: number; height_h: number; quantity: number; remarks: string } & Partial<
+  Pick<Measurement, 'location' | 'options' | 'pis' | 'rope'>
+>
 
 export type Measurement = {
   id: string
@@ -70,6 +75,8 @@ export type Measurement = {
   submission_round: number | null
   diff_status: 'new' | 'modified' | 'unchanged'
   prev_snapshot: Snapshot | null
+  /** 마지막으로 사무실에 전송한 값 (서버가 기록) */
+  submitted_snapshot?: Snapshot | null
   raw_voice_text: string
   created_at: string
   updated_at: string

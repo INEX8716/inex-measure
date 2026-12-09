@@ -10,6 +10,7 @@ export type Profile = {
   phone: string
   active: boolean
   createdAt: string
+  mustChangePassword?: boolean
 }
 
 export type ProfileRow = {
@@ -20,6 +21,7 @@ export type ProfileRow = {
   phone: string | null
   active: boolean
   created_at: string
+  must_change_password?: boolean
 }
 
 export function isRole(value: string): value is Role {
@@ -36,6 +38,7 @@ export function toProfile(row: ProfileRow): Profile | null {
     phone: row.phone ?? '',
     active: row.active,
     createdAt: row.created_at,
+    mustChangePassword: row.must_change_password ?? false,
   }
 }
 

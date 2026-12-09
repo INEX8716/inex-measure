@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import ExcelJS from 'exceljs'
-import { buildBundles } from '../src/lib/siteModel.ts'
+import { buildBundles, previousValues } from '../src/lib/siteModel.ts'
 import { DEFAULT_OPTIONS, type Measurement, type Site, type Unit } from '../src/types/measure.ts'
 import { buildWorkbook } from '../src/utils/excelExport.ts'
 
@@ -48,4 +48,17 @@ test('여러 현장: 통합 ERP + 현장별 시트, 실측 없는 현장도 안�
   const empty = buildBundles([{ ...site, id: 'e', site_name: "빈/현장'", install_date: null }], [], [], [])
   const wb = await roundTrip([...bundles(), ...empty])
   assert.deepEqual(wb.worksheets.map((w) => w.name), ['통합_ERP_업로드', '1_테스트현장', '2_빈현장'])
+})
+
+test('미검토 치수는 집계표와 상세 시트에 표시된다', async () => {
+  const list = buildBundles([site], [unit], [row('1', 885, 2), { ...row('2', 700, 3), is_verified: false }], [])
+  const wb = await roundTrip(list)
+  assert.match(String(wb.worksheets[0].getCell('A5').value), /미검토.*3개/)
+  assert.equal(wb.worksheets[1].getRow(3).getCell(25).value, '미검토')
+  assert.equal(wb.worksheets[1].getRow(2).getCell(25).value || '', '')
+})
+
+test('이전 전송 값은 달라진 항목만 보여 준다', () => {
+  const prev = { location: '거실', width_l: 885, height_h: 1810, quantity: 1, options: { ...DEFAULT_OPTIONS, capColor: 'W' }, pis: '', rope: '', remarks: '' }
+  assert.deepEqual(previousValues({ ...row('1', 885, 2), prev_snapshot: prev }), ['위치: 거실', '1개', '캡색:W'])
 })

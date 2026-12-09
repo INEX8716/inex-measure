@@ -6,6 +6,8 @@ const corsHeaders = {
 }
 
 const LOGIN_ID_PATTERN = /^[a-z0-9_-]{3,20}$/
+// 앱의 src/utils/password.ts와 같은 기준
+const COMMON_PASSWORDS = ['12345678', '123456789', '1234567890', '11111111', '00000000', 'password', 'qwer1234', 'abcd1234', 'inex1234']
 const ROLES = ['SUPER_ADMIN', 'OFFICE', 'FIELD'] as const
 
 type Role = (typeof ROLES)[number]
@@ -24,6 +26,15 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { ...corsHeaders, 'Content-Type': 'application/json' },
   })
+}
+
+function passwordProblem(password: string, loginId: string): string | null {
+  if (password.length < 8) return '비밀번호는 8자 이상이어야 합니다.'
+  const lower = password.toLowerCase()
+  if (COMMON_PASSWORDS.includes(lower) || /^(.)\1+$/.test(password) || lower.includes(loginId)) {
+    return '추측하기 쉬운 비밀번호입니다.'
+  }
+  return null
 }
 
 function isRole(value: unknown): value is Role {
@@ -107,7 +118,8 @@ async function createUser(
   if (!LOGIN_ID_PATTERN.test(loginId)) {
     return json({ error: '아이디는 영문 소문자·숫자·(_,-) 조합 3~20자입니다.' }, 400)
   }
-  if (password.length < 6) return json({ error: '비밀번호는 6자 이상이어야 합니다.' }, 400)
+  const problem = passwordProblem(password, loginId)
+  if (problem) return json({ error: problem }, 400)
   if (!name) return json({ error: '사용자 이름을 입력해 주세요.' }, 400)
   if (!isRole(role)) return json({ error: '역할이 올바르지 않습니다.' }, 400)
 
@@ -135,6 +147,7 @@ async function createUser(
       role,
       phone: phone || null,
       active: true,
+      must_change_password: true,
     })
     .select('id, login_id, name, role, phone, active, created_at')
     .single()
@@ -165,10 +178,11 @@ async function updateUser(
   if (!userId) return json({ error: '대상 사용자가 없습니다.' }, 400)
   if (!name) return json({ error: '사용자 이름을 입력해 주세요.' }, 400)
   if (!isRole(role)) return json({ error: '역할이 올바르지 않습니다.' }, 400)
-  if (password && password.length < 6) return json({ error: '비밀번호는 6자 이상이어야 합니다.' }, 400)
 
   const target = await loadProfile(admin, userId)
   if (!target) return json({ error: '대상 사용자를 찾을 수 없습니다.' }, 404)
+  const problem = password ? passwordProblem(password, target.login_id) : null
+  if (problem) return json({ error: problem }, 400)
   if (target.id === callerId && role !== 'SUPER_ADMIN') {
     return json({ error: '자신의 총괄 관리자 권한은 해제할 수 없습니다.' }, 400)
   }
@@ -184,7 +198,7 @@ async function updateUser(
 
   const { data: profile, error: updateError } = await admin
     .from('profiles')
-    .update({ name, role, phone: phone || null })
+    .update({ name, role, phone: phone || null, ...(password && userId !== callerId ? { must_change_password: true } : {}) })
     .eq('id', userId)
     .select('id, login_id, name, role, phone, active, created_at')
     .single()
@@ -198,15 +212,18 @@ async function resetPassword(
   body: Record<string, unknown>,
 ): Promise<Response> {
   const userId = typeof body.userId === 'string' ? body.userId : ''
-  const password = typeof body.password === 'string' && body.password ? body.password : '123456'
+  const password = typeof body.password === 'string' ? body.password : ''
   if (!userId) return json({ error: '대상 사용자가 없습니다.' }, 400)
-  if (password.length < 6) return json({ error: '비밀번호는 6자 이상이어야 합니다.' }, 400)
 
   const target = await loadProfile(admin, userId)
   if (!target) return json({ error: '대상 사용자를 찾을 수 없습니다.' }, 404)
+  const problem = passwordProblem(password, target.login_id)
+  if (problem) return json({ error: problem }, 400)
 
   const { error } = await admin.auth.admin.updateUserById(userId, { password })
   if (error) return json({ error: '비밀번호 초기화에 실패했습니다.' }, 400)
+  const { error: flagError } = await admin.from('profiles').update({ must_change_password: true }).eq('id', userId)
+  if (flagError) return json({ error: '비밀번호는 바뀌었지만 변경 요구를 설정하지 못했습니다.' }, 400)
   return json({ ok: true, userId })
 }
 

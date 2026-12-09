@@ -13,7 +13,7 @@ function useLive<T>(query: () => Promise<T>): T | undefined {
   return value
 }
 
-async function loadBundles(): Promise<SiteBundle[]> {
+export async function loadBundles(): Promise<SiteBundle[]> {
   const db = localDb()
   const [sites, units, rows, photos] = await Promise.all([
     db.sites.toArray(),

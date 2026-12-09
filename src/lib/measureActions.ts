@@ -4,8 +4,9 @@ import { normalizeName, sameName } from './siteModel.ts'
 import { syncNow } from './sync.ts'
 import { dismissUndo, showUndo } from './toast.ts'
 import { classifyUpload, fileExt, isImageName, mimeOf } from '../utils/attachments.ts'
+import { nextLocation } from '../utils/unitFilter.ts'
 import { newNamesOnly } from '../utils/unitNames.ts'
-import type { DraftItem, Measurement, Photo, Site, Unit } from '../types/measure.ts'
+import type { DraftItem, Measurement, Photo, ScreenOptions, Site, Unit } from '../types/measure.ts'
 import type { Profile } from '../types/profile.ts'
 
 async function siteUnits(siteId: string): Promise<Unit[]> {
@@ -77,6 +78,11 @@ export async function confirmDeleteUnit(unit: Unit): Promise<boolean> {
   dismissUndo() // 지운 호수의 항목을 되살리는 되돌리기가 남지 않게 한다
   await deleteUnitRows(current)
   return true
+}
+
+/** 수기 추가 창의 첫 값. 이 호수에 아직 없는 위치를 미리 골라 둔다. */
+export function blankItem(options: ScreenOptions, usedLocations: string[]): DraftItem {
+  return { location: nextLocation(usedLocations), width_l: 0, height_h: 0, quantity: 1, options, pis: '', rope: '', remarks: '' }
 }
 
 function newRow(site: Site, unit: Unit, profile: Profile, item: DraftItem, order: number): Measurement {
@@ -193,12 +199,11 @@ export async function updateItem(site: Site, unit: Unit, prev: Measurement, item
   if (changed || !prev.is_verified) {
     patch.is_verified = true
     patch.updated_at = new Date().toISOString()
-    if (changed && prev.diff_status !== 'new') {
+    // 이미 전송한 행이면 다시 전송하기 전에도 사무실 화면에 바로 '수정'으로 보이게 한다 (전송 때 서버가 다시 계산)
+    if (changed && prev.submission_round) {
       patch.diff_status = 'modified'
-      if (!prev.prev_snapshot) {
-        const { width_l, height_h, quantity, remarks } = prev
-        patch.prev_snapshot = { width_l, height_h, quantity, remarks }
-      }
+      const { location, width_l, height_h, quantity, options, pis, rope, remarks } = prev
+      patch.prev_snapshot = prev.submitted_snapshot ?? prev.prev_snapshot ?? { location, width_l, height_h, quantity, options, pis, rope, remarks }
     }
     await patchRow('measurements', prev.id, patch)
     const before = Object.fromEntries(Object.keys(patch).map((k) => [k, prev[k as keyof Measurement]])) as Partial<Measurement>

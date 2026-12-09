@@ -31,7 +31,7 @@ export function useSyncState(): SyncState {
 
 type Outcome = { ok: true } | { ok: false; retryLater: boolean; message: string }
 const OK: Outcome = { ok: true }
-const LOCKED = '접수완료(잠금)되었거나 권한이 없어 반영되지 않았습니다.'
+const LOCKED = '접수완료(잠금)되었거나 담당 현장이 아니어서 반영되지 않았습니다. 사무실에 문의해 주세요.'
 const DELETED = '다른 사람이 이미 삭제한 항목입니다.'
 const DUPLICATE_UNIT = '같은 이름의 호수가 이미 있어 호수명을 바꾸지 못했습니다.'
 
@@ -39,6 +39,14 @@ const DUPLICATE_UNIT = '같은 이름의 호수가 이미 있어 호수명을 �
 function failure(status: number, message: string): Outcome {
   const retryLater = !status || status === 401 || status === 408 || status === 429 || status >= 500
   return { ok: false, retryLater, message }
+}
+
+/** 큐 항목이 속한 현장. 알 수 없으면 undefined. */
+async function entrySite(e: QueueEntry): Promise<string | undefined> {
+  if (e.table === 'sites') return e.rowId
+  if (typeof e.payload.site_id === 'string') return e.payload.site_id
+  const row = (await localDb().table(e.table).get(e.rowId)) as { site_id?: string } | undefined
+  return row?.site_id
 }
 
 async function pushEntry(e: QueueEntry): Promise<Outcome> {
@@ -77,6 +85,13 @@ async function pushEntry(e: QueueEntry): Promise<Outcome> {
   const check = await client.from(e.table).select('id').eq('id', e.rowId)
   if (check.error) return failure(check.status, check.error.message)
   if (check.data.length > 0) return failure(403, LOCKED)
+  // 담당에서 빠지면 현장째 보이지 않으므로 '삭제됨'으로 오해해 입력을 버리지 않게 한다
+  const siteId = await entrySite(e)
+  if (siteId) {
+    const site = await client.from('sites').select('id').eq('id', siteId)
+    if (site.error) return failure(site.status, site.error.message)
+    if (!site.data.length) return failure(403, LOCKED)
+  }
   return e.kind === 'delete' ? OK : failure(404, DELETED)
 }
 
@@ -179,6 +194,18 @@ async function pull(): Promise<void> {
     const queue = await db.syncQueue.toArray()
     const pending = new Set(queue.map((e) => e.rowId))
     const deletedUnits = new Set<unknown>(queue.filter((e) => e.kind === 'delete' && e.table === 'units').map((e) => e.rowId))
+    // 담당에서 빠져 안 보이게 된 현장이라도, 못 보낸 입력이 있으면 보낼 때까지 기기에 남겨 둔다
+    const visible = new Set(fetched[TABLE_NAMES.indexOf('sites')].map((r) => r.id))
+    const kept = new Set<string>()
+    for (const e of queue) {
+      const siteId = await entrySite(e)
+      if (!siteId || visible.has(siteId) || kept.has(siteId)) continue
+      kept.add(siteId)
+      pending.add(siteId)
+      for (const name of ['units', 'measurements', 'photos'] as const) {
+        for (const id of await db.table(name).where('site_id').equals(siteId).primaryKeys()) pending.add(id as string)
+      }
+    }
     for (const [i, name] of TABLE_NAMES.entries()) {
       const table = db.table(name)
       const serverIds = new Set(fetched[i].map((r) => r.id))
@@ -193,13 +220,17 @@ async function pull(): Promise<void> {
 
 let running: Promise<void> | null = null
 let again: 'flush' | 'full' | null = null
+let lastPulledAt = 0
 
 async function runOnce(mode: 'flush' | 'full'): Promise<void> {
   const { data } = await sb().auth.getSession()
   if (!data.session || data.session.user.id !== localUserId()) return
   const problemBefore = state.problem
   if (!(await flush())) return
-  if (mode === 'full' || problemBefore) await pull()
+  if (mode === 'full' || problemBefore) {
+    await pull()
+    lastPulledAt = Date.now()
+  }
   setState({ problem: null, lastSyncedAt: new Date().toISOString() })
 }
 
@@ -232,13 +263,21 @@ export function syncNow(mode: 'flush' | 'full' = 'full'): Promise<void> {
   return running
 }
 
+const LATEST_WAIT_MS = 20_000
+
+/** 서버 최신값을 받는다. 통신이 안 되거나 너무 오래 걸리면 false. */
+export async function pullLatest(): Promise<boolean> {
+  const startedAt = Date.now()
+  await Promise.race([syncNow('full'), new Promise((resolve) => setTimeout(resolve, LATEST_WAIT_MS))])
+  return lastPulledAt >= startedAt
+}
+
 export async function pendingForSite(siteId: string): Promise<number> {
   const db = localDb()
   const queue = await db.syncQueue.toArray()
   let count = 0
   for (const e of queue) {
-    const row = await db.table(e.table).get(e.rowId)
-    const owner = e.payload.site_id ?? (e.table === 'sites' ? e.rowId : row?.site_id)
+    const owner = await entrySite(e)
     // 소속을 알 수 없는 항목(삭제 등)도 남아 있으면 전송 전으로 본다
     if (!owner || owner === siteId) count += 1
   }

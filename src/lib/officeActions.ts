@@ -1,14 +1,20 @@
 import { deletePhotos, forgetSite, localDb } from './offlineDb.ts'
 import { callRpc, sb } from './supabase.ts'
-import { PHOTO_BUCKET, syncNow } from './sync.ts'
+import { PHOTO_BUCKET, pullLatest, syncNow } from './sync.ts'
 import { dismissUndo, toast, toastError } from './toast.ts'
-import type { SiteBundle } from './siteModel.ts'
-import type { Site } from '../types/measure.ts'
+import { siteTotals, type SiteBundle } from './siteModel.ts'
+import { loadBundles } from './useLive.ts'
+import type { DraftItem, Measurement, ScreenOptions, Site } from '../types/measure.ts'
 
 export async function toggleLock(site: Site): Promise<void> {
   const lock = !site.locked
-  if (lock && !confirm(`'${site.site_name}' 현장을 접수완료(잠금) 처리할까요?\n현장 앱이 읽기전용이 되고 신규·수정 표시가 초기화됩니다.`)) return
   try {
+    if (lock) {
+      const rows = await localDb().measurements.where('site_id').equals(site.id).toArray()
+      const unverified = rows.filter((m) => !m.is_verified).length
+      const warning = unverified ? `\n\n⚠ 복사 후 확인하지 않은 미검토 치수가 ${unverified}건 있습니다.` : ''
+      if (!confirm(`'${site.site_name}' 현장을 접수완료(잠금) 처리할까요?\n현장 앱이 읽기전용이 되고 신규·수정 표시가 초기화됩니다.${warning}`)) return
+    }
     await syncNow('flush')
     await callRpc('set_site_lock', { p_site_id: site.id, p_locked: lock })
     await syncNow('full')
@@ -138,9 +144,32 @@ export async function deleteAllFiles(site: Site): Promise<void> {
   }
 }
 
+export type OfficePatch = Partial<Omit<DraftItem, 'options'> & { options: Partial<ScreenOptions>; is_verified: boolean }>
+
+/** 사무실이 실측 행을 고친다. 바뀐 항목마다 수정 이력이 남는다. 실패하면 throw. */
+export async function officeUpdateRow(row: Measurement, patch: OfficePatch): Promise<void> {
+  // 아직 서버에 안 올라간 행일 수 있으므로 먼저 보낸다
+  await syncNow('flush')
+  await callRpc('office_update_measurement', { p_id: row.id, p_patch: patch })
+  await syncNow('full')
+  toast('사무실 직접 수정 완료 · 이력 기록됨')
+}
+
 export async function downloadExcel(bundles: SiteBundle[]): Promise<void> {
   if (!bundles.length) return toast('일괄 다운로드할 현장을 1개 이상 선택해 주세요.', 'warning')
   try {
+    if (!(await pullLatest()) && !confirm('서버의 최신 치수를 확인하지 못했습니다.\n이 기기에 저장된 값은 예전 값일 수 있습니다. 그래도 엑셀을 받을까요?')) return
+    // 방금 받은 값으로 다시 만든다
+    const ids = bundles.map((b) => b.site.id)
+    const latest = await loadBundles()
+    bundles = ids.flatMap((id) => latest.find((b) => b.site.id === id) ?? [])
+    if (bundles.length < ids.length) return toast('삭제된 현장이 포함되어 있습니다. 다시 선택해 주세요.', 'warning')
+    const warnings = bundles.flatMap((b) => {
+      const { unverified, unsent } = siteTotals(b)
+      const parts = [unverified ? `미검토 ${unverified}건` : '', unsent ? `현장에서 아직 전송하지 않은 행 ${unsent}건` : ''].filter(Boolean)
+      return parts.length ? `- ${b.site.site_name}: ${parts.join(', ')}` : []
+    })
+    if (warnings.length && !confirm(`확인되지 않은 치수가 포함되어 있습니다.\n${warnings.join('\n')}\n\n그래도 엑셀을 받을까요?`)) return
     const { exportExcel } = await import('../utils/excelExport.ts')
     await exportExcel(bundles)
     toast(bundles.length === 1 ? `'${bundles[0].site.site_name}' 엑셀이 다운로드되었습니다.` : `${bundles.length}개 현장 통합 엑셀이 다운로드되었습니다.`, 'success')

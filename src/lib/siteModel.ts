@@ -59,6 +59,8 @@ export function siteTotals({ units, photos }: SiteBundle) {
     totalRows: rows.length,
     totalPhotos: photos.filter((p) => isImageName(p.file_name)).length,
     unverified: rows.filter((m) => !m.is_verified).length,
+    /** 아직 사무실로 전송하지 않은 새 행 */
+    unsent: rows.filter((m) => !m.submission_round).length,
     measurers: [...new Set(rows.map((m) => m.measurer_name).filter(Boolean))],
   }
 }
@@ -79,6 +81,21 @@ export function changedOptions(options: ScreenOptions, base: ScreenOptions): str
   return DIFF_LABELS.filter(([k]) => (options[k] ?? '') !== (base[k] ?? '')).map(
     ([k, label]) => `${label}:${options[k] || '-'}`,
   )
+}
+
+/** 이전 전송 값과 달라진 항목. 예: ['위치: 안방', '885×1810', '캡색:B'] */
+export function previousValues(m: Measurement): string[] {
+  const p = m.prev_snapshot
+  if (!p) return []
+  const out: string[] = []
+  if (p.location !== undefined && p.location !== m.location) out.push(`위치: ${p.location}`)
+  if (p.width_l !== m.width_l || p.height_h !== m.height_h) out.push(`${p.width_l}×${p.height_h}`)
+  if (p.quantity !== m.quantity) out.push(`${p.quantity}개`)
+  if (p.options) out.push(...changedOptions(p.options, m.options))
+  if (p.pis !== undefined && p.pis !== (m.pis ?? '')) out.push(`피스: ${p.pis || '없음'}`)
+  if (p.rope !== undefined && p.rope !== (m.rope ?? '')) out.push(`로프: ${p.rope || '없음'}`)
+  if ((p.remarks ?? '') !== (m.remarks ?? '')) out.push(`비고: ${p.remarks || '없음'}`)
+  return out
 }
 
 export function outOfLimit(l: number, h: number): boolean {
@@ -115,6 +132,8 @@ export type AggregateRow = {
   rope: string
   remarks: string
   hasDiff: boolean
+  /** 복사 후 확인하지 않은 수량 */
+  unverifiedQty: number
 }
 
 /** 같은 사양(제작치수·옵션·비고)끼리 수량을 합친 제작·발주 집계 */
@@ -135,11 +154,12 @@ export function aggregateRows({ site, units }: SiteBundle, measurer = '전체') 
       rec = {
         groupKey: `${o.capColor}|${o.frameColor}`,
         widthL, heightH, quantity: 0, options: o,
-        pis: m.pis ?? '', rope: m.rope ?? '', remarks, hasDiff: false,
+        pis: m.pis ?? '', rope: m.rope ?? '', remarks, hasDiff: false, unverifiedQty: 0,
       }
       map.set(key, rec)
     }
     rec.quantity += m.quantity
+    if (!m.is_verified) rec.unverifiedQty += m.quantity
     if (m.diff_status !== 'unchanged') rec.hasDiff = true
   }
   const rows = [...map.values()].sort(

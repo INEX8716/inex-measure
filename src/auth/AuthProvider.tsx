@@ -10,6 +10,7 @@ import {
 import { loginIdToEmail, normalizeLoginId } from '../lib/loginId.ts'
 import { openLocalDb } from '../lib/offlineDb.ts'
 import { sb } from '../lib/supabase.ts'
+import { passwordProblem } from '../utils/password.ts'
 import { toProfile, type Profile, type ProfileRow } from '../types/profile.ts'
 
 const INACTIVE_ACCOUNT_ERROR = '사용 중지된 계정'
@@ -21,6 +22,8 @@ type AuthContextValue = {
   loading: boolean
   login: (loginId: string, password: string) => Promise<void>
   logout: () => Promise<void>
+  /** current를 주면 현재 비밀번호가 맞는지 먼저 확인한다 */
+  changePassword: (next: string, current?: string) => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -38,7 +41,7 @@ function readCachedProfile(): Profile | null {
 async function fetchOwnProfile(userId: string): Promise<Profile | null> {
   const { data, error } = await sb()
     .from('profiles')
-    .select('id, login_id, name, role, phone, active, created_at')
+    .select('*')
     .eq('id', userId)
     .maybeSingle()
 
@@ -70,7 +73,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       openLocalDb(next.id)
       localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(next))
     }
-    setProfileState(next)
+    // 실측 도중 재확인에서 비밀번호 변경 요구가 새로 와도 화면을 바꾸지 않는다. 다음에 앱을 켤 때 묻는다.
+    setProfileState((prev) =>
+      next && prev?.id === next.id && !prev.mustChangePassword ? { ...next, mustChangePassword: false } : next,
+    )
   }, [])
 
   /** 서버가 '없음/정지'라고 확인한 경우에만 로그아웃시킨다 */
@@ -163,7 +169,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfile(null)
   }, [setProfile])
 
-  const value = useMemo(() => ({ profile, loading, login, logout }), [profile, loading, login, logout])
+  const changePassword = useCallback(
+    async (next: string, current?: string) => {
+      if (!profile) return
+      const problem = passwordProblem(next, profile.loginId)
+      if (problem) throw new Error(problem)
+      if (!navigator.onLine) throw new Error('인터넷 연결을 확인해 주세요.')
+      if (current !== undefined) {
+        const { error } = await sb().auth.signInWithPassword({ email: loginIdToEmail(profile.loginId), password: current })
+        if (error) throw new Error(/invalid/i.test(error.message) ? '현재 비밀번호가 올바르지 않습니다.' : mapLoginError(error.message))
+      }
+      const { error } = await sb().auth.updateUser({ password: next })
+      if (error) {
+        throw new Error(/different|same/i.test(error.message) ? '지금 쓰는 비밀번호와 다르게 정해 주세요.' : '비밀번호를 바꾸지 못했습니다. 다시 로그인한 뒤 시도해 주세요.')
+      }
+      const { error: flagError } = await sb().rpc('password_changed')
+      if (flagError) console.error(flagError)
+      setProfile({ ...profile, mustChangePassword: false })
+    },
+    [profile, setProfile],
+  )
+
+  const value = useMemo(
+    () => ({ profile, loading, login, logout, changePassword }),
+    [profile, loading, login, logout, changePassword],
+  )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
