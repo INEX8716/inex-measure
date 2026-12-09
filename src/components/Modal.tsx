@@ -1,17 +1,20 @@
 import { X } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Warning } from '../lib/siteModel.ts'
+import { useBackClose } from '../lib/useBackClose.ts'
 
 type ModalProps = {
   title: ReactNode
   onClose: () => void
+  onBack?: () => void
   children: ReactNode
   /** sheet: 모바일에서 아래에서 올라오는 시트 / dialog: 가운데 작은 창 */
   variant?: 'sheet' | 'dialog'
   wide?: boolean
 }
 
-export function Modal({ title, onClose, children, variant = 'sheet', wide }: ModalProps) {
+export function Modal({ title, onClose, onBack, children, variant = 'sheet', wide }: ModalProps) {
+  useBackClose(onBack ?? onClose)
   const sheet = variant === 'sheet'
   return (
     <div
@@ -24,7 +27,12 @@ export function Modal({ title, onClose, children, variant = 'sheet', wide }: Mod
       >
         <div className="flex items-start justify-between gap-2">
           <h3 className="text-base font-extrabold text-slate-900">{title}</h3>
-          <button type="button" onClick={onClose} aria-label="닫기" className="-m-1 p-1.5 text-slate-400 hover:text-slate-700">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="닫기"
+            className="-mt-2 -mr-2 flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-slate-400 hover:text-slate-700"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>
@@ -54,7 +62,7 @@ export function ModalButton({ onClick, children, tone = 'plain', disabled }: Mod
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`min-h-[46px] rounded-xl text-xs font-extrabold disabled:opacity-50 ${BUTTON_TONES[tone]}`}
+      className={`min-h-[46px] rounded-xl px-2.5 text-xs font-extrabold disabled:opacity-50 ${BUTTON_TONES[tone]}`}
     >
       {children}
     </button>
@@ -82,7 +90,7 @@ const BADGE_TONES = {
 
 export function RuleBadge({ tone, children }: { tone: keyof typeof BADGE_TONES; children: ReactNode }) {
   return (
-    <span className={`inline-block rounded-lg border px-2 py-0.5 text-[11px] font-extrabold ${BADGE_TONES[tone]}`}>
+    <span className={`inline-block rounded-lg border px-2 py-0.5 text-xs font-extrabold ${BADGE_TONES[tone]}`}>
       {children}
     </span>
   )

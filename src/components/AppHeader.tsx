@@ -1,6 +1,8 @@
-import { LogOut, Monitor, Smartphone, Users } from 'lucide-react'
+import { KeyRound, LogOut, Monitor, Smartphone, Users } from 'lucide-react'
+import { useState } from 'react'
 import type { AppRoute } from '../lib/routes.ts'
 import { InstallButton } from './InstallButton.tsx'
+import { PasswordChangeModal } from './PasswordChangeModal.tsx'
 import { SyncButton } from './SyncButton.tsx'
 import { VersionButton } from './VersionButton.tsx'
 import { ROLE_META, type Profile } from '../types/profile.ts'
@@ -13,6 +15,7 @@ type AppHeaderProps = {
 }
 
 export function AppHeader({ profile, route, onNavigate, onLogout }: AppHeaderProps) {
+  const [pwOpen, setPwOpen] = useState(false)
   const role = ROLE_META[profile.role]
   const officeActive = route.name === 'office-board' || route.name === 'office-detail'
   const roleTone =
@@ -23,7 +26,8 @@ export function AppHeader({ profile, route, onNavigate, onLogout }: AppHeaderPro
         : 'bg-sky-500 text-white'
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-800 bg-slate-950 text-white shadow-lg">
+    <>
+      <header className="sticky top-0 z-40 border-b border-slate-800 bg-slate-950 text-white shadow-lg">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="shrink-0 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-extrabold tracking-wider">
@@ -84,6 +88,15 @@ export function AppHeader({ profile, route, onNavigate, onLogout }: AppHeaderPro
         <SyncButton />
         <button
           type="button"
+          onClick={() => setPwOpen(true)}
+          aria-label="비밀번호 변경"
+          className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-extrabold whitespace-nowrap text-slate-200 hover:bg-slate-700 hover:text-white"
+        >
+          <KeyRound className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">비밀번호</span>
+        </button>
+        <button
+          type="button"
           onClick={onLogout}
           aria-label="계정전환"
           className="flex items-center gap-1 rounded-lg bg-rose-600/90 px-2.5 py-1.5 text-xs font-extrabold whitespace-nowrap text-white hover:bg-rose-600"
@@ -94,5 +107,7 @@ export function AppHeader({ profile, route, onNavigate, onLogout }: AppHeaderPro
         </div>
       </div>
     </header>
+      {pwOpen ? <PasswordChangeModal forced={false} onClose={() => setPwOpen(false)} /> : null}
+    </>
   )
 }

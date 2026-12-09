@@ -54,7 +54,7 @@ export function LoginScreen() {
               type="text"
               required
               autoComplete="username"
-              placeholder="예: admin, office01, field01"
+              placeholder="아이디 입력"
               value={loginId}
               onChange={(event) => setLoginId(event.target.value)}
               className="w-full rounded-xl border-2 border-slate-300 px-3.5 py-3 text-sm font-bold focus:border-indigo-600 focus:outline-none"

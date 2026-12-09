@@ -9,7 +9,7 @@ import type { Profile } from '../../types/profile.ts'
 import { Modal, ModalButton } from '../Modal.tsx'
 
 const input =
-  'mt-1 w-full rounded-xl border-2 border-slate-300 px-3.5 py-2.5 text-base font-extrabold text-slate-900 focus:border-indigo-600 focus:outline-none'
+  'mt-1 min-h-[44px] w-full rounded-xl border-2 border-slate-300 px-3.5 py-2.5 text-base font-extrabold text-slate-900 focus:border-indigo-600 focus:outline-none'
 
 type Props = { bundle: SiteBundle; onClose: () => void; onUnit: (unitName: string) => void }
 

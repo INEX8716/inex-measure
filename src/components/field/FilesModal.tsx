@@ -26,7 +26,7 @@ export function FilesModal({ bundle, unit, profile, onClose }: Props) {
           >
             {unit ? `${unit.name}에 파일 첨부` : '현장에 파일 첨부'}
           </FileInputButton>
-          <p className="text-[11px] text-slate-500">
+          <p className="text-xs text-slate-500">
             사진, PDF, 엑셀, 한글, 워드 파일을 올릴 수 있습니다. (파일당 최대 {MAX_FILE_MB}MB{unit ? ' · 사진은 세대사진에 표시' : ''})
           </p>
         </>

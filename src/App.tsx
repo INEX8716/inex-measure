@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthProvider.tsx'
 import { AppHeader } from './components/AppHeader.tsx'
+import { PasswordChangeModal } from './components/PasswordChangeModal.tsx'
 import { Toasts } from './components/Toasts.tsx'
 import { useNotifications } from './lib/notifications.ts'
 import { localDb } from './lib/offlineDb.ts'
@@ -21,9 +22,16 @@ function Center({ text }: { text: string }) {
 
 function AppGate() {
   const { profile, loading } = useAuth()
+  // 오프라인이라 지금 바꿀 수 없을 때만 '나중에'로 넘길 수 있다
+  const [postponed, setPostponed] = useState(false)
   if (loading) return <Center text="세션 확인 중..." />
   if (!profile) return <LoginScreen />
-  return <SignedIn key={profile.id} profile={profile} />
+  return (
+    <>
+      <SignedIn key={profile.id} profile={profile} />
+      {profile.mustChangePassword && !postponed ? <PasswordChangeModal forced onClose={() => setPostponed(true)} /> : null}
+    </>
+  )
 }
 
 function SignedIn({ profile }: { profile: Profile }) {

@@ -1,28 +1,33 @@
-import { Camera, ChevronLeft, Image, Lock, Mic, Paperclip, Pencil, Pin, PlusCircle, Send, Trash2 } from 'lucide-react'
+import { Camera, ChevronDown, ChevronLeft, ChevronRight, Image, Lock, Mic, Paperclip, Pencil, Pin, PlusCircle, Send, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import { FilesModal } from '../components/field/FilesModal.tsx'
 import { MultiSheet } from '../components/field/MultiSheet.tsx'
 import { SingleSheet } from '../components/field/SingleSheet.tsx'
 import { AddUnitModal, CopyUnitModal, RenameUnitModal, SubmitModal } from '../components/field/UnitModals.tsx'
-import { FilesModal } from '../components/field/FilesModal.tsx'
+import { UnitPicker } from '../components/field/UnitPicker.tsx'
 import { VoiceModal } from '../components/field/VoiceModal.tsx'
 import { PhotoThumb } from '../components/PhotoMarkupModal.tsx'
 import { SiteModal } from '../components/SiteModal.tsx'
-import { addUnitPhoto, confirmDeleteUnit } from '../lib/measureActions.ts'
+import { deleteDraft, draftId, useDrafts, type SheetDraft } from '../lib/drafts.ts'
+import { addUnitPhoto, blankItem, confirmDeleteUnit } from '../lib/measureActions.ts'
 import { patchRow } from '../lib/offlineDb.ts'
 import { resizePhoto } from '../lib/photo.ts'
 import { changedOptions, outOfLimit, sameName, sharedFiles, siteTotals, unitDocs, type SiteBundle, type UnitBundle } from '../lib/siteModel.ts'
 import { toast, toastError } from '../lib/toast.ts'
 import { speak } from '../lib/tts.ts'
-import { DEFAULT_OPTIONS, UNIT_STATUSES, type DraftItem, type Measurement, type Site, type UnitStatus } from '../types/measure.ts'
+import { DEFAULT_OPTIONS, UNIT_STATUSES, type Measurement, type Site, type UnitStatus } from '../types/measure.ts'
 import type { Profile } from '../types/profile.ts'
 import { isImageName } from '../utils/attachments.ts'
+import { unitProgress } from '../utils/unitFilter.ts'
 import type { VoiceResult } from '../utils/voiceParser.ts'
 
 type Sheet =
-  | { kind: 'voice' | 'manual' | 'options' | 'submit' | 'addUnit' | 'copyUnit' | 'files' }
+  | { kind: 'voice' | 'options' | 'submit' | 'addUnit' | 'copyUnit' | 'files' | 'unitPicker' }
+  | { kind: 'manual'; seq?: number }
   | { kind: 'renameUnit'; unit: UnitBundle }
   | { kind: 'edit'; rowId: string }
   | { kind: 'result'; result: VoiceResult }
+  | { kind: 'draft'; draft: SheetDraft }
 
 const DOT: Record<UnitStatus, string> = { 진행중: 'bg-sky-500', 실측완료: 'bg-emerald-500', 부재중: 'bg-amber-500' }
 
@@ -36,8 +41,14 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
   const [sheet, setSheet] = useState<Sheet | null>(null)
   const [mineOnly, setMineOnly] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const drafts = useDrafts(site.id)
+  const latestDraft = drafts[0] ?? null
 
   const unit = units.find((u) => unitName && sameName(u.name, unitName)) ?? units[0] ?? null
+  const unitIdx = unit ? units.findIndex((u) => u.id === unit.id) : -1
+  const prevUnit = unitIdx > 0 ? units[unitIdx - 1] : null
+  const nextUnit = unitIdx >= 0 && unitIdx < units.length - 1 ? units[unitIdx + 1] : null
+  const progress = unitProgress(units)
   const lastUnitName = unit?.name ?? null
   const defaults = { ...DEFAULT_OPTIONS, ...site.default_options }
   const rows = unit?.measurements.filter((m) => !mineOnly || m.measurer_id === profile.id) ?? []
@@ -50,6 +61,35 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
     localStorage.setItem(lastUnitKey(site.id), name)
     setUnitName(name)
     setSheet(null)
+  }
+
+  function handleSavedNext(name: string) {
+    selectUnit(name)
+    setSheet({ kind: 'manual', seq: Date.now() })
+  }
+
+  function openDraft(draft: SheetDraft) {
+    if (draft.kind === 'single' && draft.row_id) {
+      const foundUnit = bundle.units.find((u) => u.measurements.some((m) => m.id === draft.row_id))
+      const foundRow = foundUnit?.measurements.find((m) => m.id === draft.row_id)
+      if (!foundRow) {
+        deleteDraft(draft.id).catch(toastError)
+        toast('원래 항목이 삭제되어 임시 저장을 지웠습니다.')
+        return
+      }
+      if (foundUnit && foundUnit.name !== unit?.name) {
+        localStorage.setItem(lastUnitKey(site.id), foundUnit.name)
+        setUnitName(foundUnit.name)
+      }
+    }
+    setSheet({ kind: 'draft', draft })
+  }
+
+  function openManual() {
+    if (!unit) return
+    const existing = drafts.find((d) => d.id === draftId(site.id, { unitName: unit.name }))
+    if (existing) openDraft(existing)
+    else setSheet({ kind: 'manual', seq: Date.now() })
   }
 
   async function uploadUnitPhoto(file: File | undefined) {
@@ -87,13 +127,15 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
     setSheet({ kind: 'result', result })
   }
 
-  const headerButton = 'rounded-lg px-2.5 py-2 text-[11px] font-extrabold whitespace-nowrap disabled:bg-slate-700 disabled:text-slate-400'
+  const headerButton = 'min-h-[44px] rounded-xl px-2.5 text-xs font-extrabold whitespace-nowrap disabled:bg-slate-700 disabled:text-slate-400'
+  const navButton =
+    'flex min-h-[44px] shrink-0 items-center justify-center gap-0.5 rounded-xl border border-slate-200 bg-slate-100 px-2 text-xs font-extrabold whitespace-nowrap text-slate-800 disabled:opacity-40'
   const action = 'flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl text-xs font-extrabold disabled:opacity-40'
 
   return (
     <>
-      <div className="flex shrink-0 items-center justify-between gap-2 bg-slate-900 px-3 py-2.5 text-white">
-        <button type="button" onClick={onBack} className="flex min-w-0 items-center gap-1 text-xs font-extrabold text-slate-200">
+      <div className="flex shrink-0 items-center justify-between gap-2 bg-slate-900 px-3 py-2 text-white">
+        <button type="button" onClick={onBack} className="flex min-h-[44px] min-w-0 items-center gap-1 text-xs font-extrabold text-slate-200">
           <ChevronLeft className="h-5 w-5 shrink-0" />
           <span className="truncate">{site.site_name}</span>
         </button>
@@ -126,30 +168,75 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
         </div>
       ) : null}
 
-      <div className="no-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-slate-200 bg-white px-2.5 py-2">
-        {units.map((u) => (
+      {latestDraft ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-extrabold text-amber-950">
+          <span className="min-w-0 truncate">
+            저장하지 않은 입력 {drafts.length}건 ({latestDraft.target.unitName})
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openDraft(latestDraft)}
+              className="min-h-[44px] rounded-xl bg-amber-500 px-3 text-xs font-extrabold whitespace-nowrap text-slate-950 hover:bg-amber-600"
+            >
+              이어서 입력
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirm(`'${latestDraft.target.unitName}'의 임시 저장 내용을 버릴까요?`)) return
+                deleteDraft(latestDraft.id).catch(toastError)
+              }}
+              className="min-h-[44px] rounded-xl border border-amber-300 bg-white px-3 text-xs font-extrabold whitespace-nowrap text-amber-900 hover:bg-amber-100"
+            >
+              버리기
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="shrink-0 border-b border-slate-200 bg-white px-2.5 py-2">
+        <div className="flex items-center gap-1.5">
           <button
-            key={u.id}
             type="button"
-            onClick={() => selectUnit(u.name)}
-            className={`flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold whitespace-nowrap ${
-              u === unit ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-slate-100 text-slate-700'
-            }`}
+            disabled={!prevUnit}
+            onClick={() => prevUnit && selectUnit(prevUnit.name)}
+            className={navButton}
           >
-            <span className={`h-2 w-2 rounded-full ${DOT[u.status]}`} />
-            {u.name}
-            <span className="text-[10px] tabular-nums opacity-75">({u.measurements.length})</span>
+            <ChevronLeft className="h-4 w-4" /> 이전
           </button>
-        ))}
-        {!locked ? (
           <button
             type="button"
-            onClick={() => setSheet({ kind: 'addUnit' })}
-            className="shrink-0 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-2 text-xs font-extrabold whitespace-nowrap text-indigo-700"
+            disabled={units.length === 0}
+            onClick={() => setSheet({ kind: 'unitPicker' })}
+            className="flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-900 bg-slate-900 px-2.5 text-xs font-extrabold text-white disabled:opacity-40"
           >
-            + 호수
+            {unit ? <span className={`h-2 w-2 shrink-0 rounded-full ${DOT[unit.status]}`} /> : null}
+            <span className="truncate">{unit ? unit.name : '호수 없음'}</span>
+            {unit ? <span className="shrink-0 text-xs tabular-nums opacity-80">({unit.measurements.length}건)</span> : null}
+            <ChevronDown className="h-4 w-4 shrink-0" />
           </button>
-        ) : null}
+          <button
+            type="button"
+            disabled={!nextUnit}
+            onClick={() => nextUnit && selectUnit(nextUnit.name)}
+            className={navButton}
+          >
+            다음 <ChevronRight className="h-4 w-4" />
+          </button>
+          {!locked ? (
+            <button
+              type="button"
+              onClick={() => setSheet({ kind: 'addUnit' })}
+              className="min-h-[44px] shrink-0 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-extrabold whitespace-nowrap text-indigo-700"
+            >
+              + 호수
+            </button>
+          ) : null}
+        </div>
+        <p className="mt-1.5 text-center text-xs font-bold text-slate-500 tabular-nums">
+          실측완료 {progress.done} / 전체 {progress.total} · 부재 {progress.absent}
+        </p>
       </div>
 
       {unit ? (
@@ -171,9 +258,9 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
         <button
           type="button"
           onClick={() => setSheet({ kind: 'files' })}
-          className="flex shrink-0 items-center gap-1 border-b border-slate-200 bg-slate-100 px-3 py-2.5 text-[11px] font-extrabold text-indigo-700"
+          className="flex min-h-[44px] shrink-0 items-center gap-1.5 border-b border-slate-200 bg-slate-100 px-3 py-2 text-xs font-extrabold text-indigo-700"
         >
-          <Paperclip className="h-3.5 w-3.5" /> 현장 첨부파일 ({fileCount})
+          <Paperclip className="h-4 w-4" /> 현장 첨부파일 ({fileCount})
         </button>
       )}
 
@@ -184,7 +271,7 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
               {unit ? '등록된 창문 실측 항목이 없습니다.' : "먼저 '+ 호수'를 눌러 동·호수를 추가하세요."}
             </p>
             {!locked ? (
-              <p className="text-[11px] text-slate-400">
+              <p className="text-xs text-slate-400">
                 하단 <b>음성 입력</b>으로 여러 창문을 한 번에 말하거나 <b>수기 추가</b>를 눌러 입력해 보세요.
               </p>
             ) : null}
@@ -201,7 +288,7 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
             />
           ))
         )}
-        <p className="pt-2 text-center text-[11px] font-bold text-slate-400">
+        <p className="pt-2 text-center text-xs font-bold text-slate-400">
           현장 전체: {totals.unitCount}세대 · 총 {totals.totalQty}개 · 미검토 {totals.unverified}건
         </p>
       </div>
@@ -210,7 +297,7 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
         <button
           type="button"
           disabled={locked || !unit}
-          onClick={() => setSheet({ kind: 'manual' })}
+          onClick={openManual}
           className={`${action} flex-1 border-2 border-slate-300 bg-white text-slate-900`}
         >
           <PlusCircle className="h-4 w-4" /> 수기 추가
@@ -229,6 +316,7 @@ export function FieldSite({ bundle, profile, onBack }: { bundle: SiteBundle; pro
         profile={profile}
         close={close}
         selectUnit={selectUnit}
+        onSavedNext={handleSavedNext}
         openVoice={() => setSheet({ kind: 'voice' })}
         onVoiceResult={onVoiceResult}
       />
@@ -245,14 +333,15 @@ type FieldSheetsProps = {
   profile: Profile
   close: () => void
   selectUnit: (name: string) => void
+  onSavedNext: (name: string) => void
   openVoice: () => void
   onVoiceResult: (r: VoiceResult) => void
 }
 
-function FieldSheets({ sheet, bundle, unit, defaults, lastUnitName, profile, close, selectUnit, openVoice, onVoiceResult }: FieldSheetsProps) {
+function FieldSheets({ sheet, bundle, unit, defaults, lastUnitName, profile, close, selectUnit, onSavedNext, openVoice, onVoiceResult }: FieldSheetsProps) {
   if (!sheet) return null
-  // 입력 도중 사무실이 잠그면 편집 창을 닫고 읽기전용으로 전환한다 (조회용 창은 유지)
-  if (bundle.site.locked && !['options', 'edit', 'files'].includes(sheet.kind)) return null
+  // 입력·조회 창은 잠금이어도 그대로 열어 각 창이 잠금을 처리한다
+  if (bundle.site.locked && !['options', 'edit', 'files', 'manual', 'result', 'draft', 'unitPicker'].includes(sheet.kind)) return null
 
   switch (sheet.kind) {
     case 'options':
@@ -269,17 +358,21 @@ function FieldSheets({ sheet, bundle, unit, defaults, lastUnitName, profile, clo
       return <CopyUnitModal bundle={bundle} profile={profile} currentName={lastUnitName} onClose={close} onUnit={selectUnit} />
     case 'voice':
       return <VoiceModal defaultOptions={defaults} lastUnitName={lastUnitName} onClose={close} onResult={onVoiceResult} />
+    case 'unitPicker':
+      return <UnitPicker units={bundle.units} current={unit} onPick={selectUnit} onClose={close} />
     case 'manual': {
       if (!unit) return null
-      const blank: DraftItem = { location: '안방', width_l: 0, height_h: 0, quantity: 1, options: defaults, pis: '', rope: '', remarks: '' }
+      const blank = blankItem(defaults, unit.measurements.map((m) => m.location))
       return (
         <SingleSheet
+          key={`manual-${unit.id}-${sheet.seq ?? 0}`}
           bundle={bundle}
           target={{ unitName: unit.name, badge: `현재 호수 입력 → ${unit.name}`, tone: 'slate' }}
           initial={blank}
           profile={profile}
           onClose={close}
           onSaved={selectUnit}
+          onSavedNext={onSavedNext}
         />
       )
     }
@@ -294,9 +387,14 @@ function FieldSheets({ sheet, bundle, unit, defaults, lastUnitName, profile, clo
           row={row}
           target={{ unitName: unit.name, badge: `${unit.name} 항목 상세`, tone: 'slate' }}
           initial={{
-            location, width_l, height_h, quantity,
+            location,
+            width_l,
+            height_h,
+            quantity,
             options: { ...defaults, ...options },
-            pis: pis ?? '', rope: rope ?? '', remarks: remarks ?? '',
+            pis: pis ?? '',
+            rope: rope ?? '',
+            remarks: remarks ?? '',
           }}
           profile={profile}
           onClose={close}
@@ -308,9 +406,69 @@ function FieldSheets({ sheet, bundle, unit, defaults, lastUnitName, profile, clo
       const { result } = sheet
       const shared = { bundle, profile, onClose: close, onSaved: selectUnit, onRetryVoice: openVoice }
       return result.items.length === 1 ? (
-        <SingleSheet {...shared} target={result} initial={result.items[0]} rawText={result.rawText} />
+        <SingleSheet {...shared} target={result} initial={result.items[0]} rawText={result.rawText} onSavedNext={onSavedNext} />
       ) : (
         <MultiSheet {...shared} result={result} />
+      )
+    }
+    case 'draft': {
+      const { draft } = sheet
+      if (draft.kind === 'multi') {
+        return (
+          <MultiSheet
+            key={`draft-${draft.id}`}
+            bundle={bundle}
+            result={{ ...draft.target, rawText: draft.rawText, items: draft.items, source: 'local' }}
+            profile={profile}
+            onClose={close}
+            onSaved={selectUnit}
+            onRetryVoice={openVoice}
+          />
+        )
+      }
+      if (draft.row_id) {
+        const row = bundle.units.flatMap((u) => u.measurements).find((m) => m.id === draft.row_id)
+        if (!row) return null
+        const initial = draft.items[0] ?? {
+          location: row.location,
+          width_l: row.width_l,
+          height_h: row.height_h,
+          quantity: row.quantity,
+          options: { ...defaults, ...row.options },
+          pis: row.pis ?? '',
+          rope: row.rope ?? '',
+          remarks: row.remarks ?? '',
+        }
+        return (
+          <SingleSheet
+            key={`draft-${draft.id}`}
+            bundle={bundle}
+            row={row}
+            target={draft.target}
+            initial={initial}
+            rawText={draft.rawText || undefined}
+            restoredPhotos={draft.photos}
+            profile={profile}
+            onClose={close}
+            onSaved={selectUnit}
+          />
+        )
+      }
+      const initial = draft.items[0] ?? blankItem(defaults, unit?.measurements.map((m) => m.location) ?? [])
+      return (
+        <SingleSheet
+          key={`draft-${draft.id}`}
+          bundle={bundle}
+          target={draft.target}
+          initial={initial}
+          rawText={draft.rawText || undefined}
+          restoredPhotos={draft.photos}
+          profile={profile}
+          onClose={close}
+          onSaved={selectUnit}
+          onSavedNext={onSavedNext}
+          onRetryVoice={draft.rawText ? openVoice : undefined}
+        />
       )
     }
   }
@@ -334,25 +492,36 @@ type UnitBarProps = {
 function UnitBar({ unit, locked, mineOnly, canCopy, deleting, onRename, onDelete, onToggleMine, onCopy, onPhoto, fileCount, onFiles }: UnitBarProps) {
   const photos = unit.photos.filter((p) => !p.measurement_id && isImageName(p.file_name))
   const qty = unit.measurements.reduce((s, m) => s + m.quantity, 0)
-  const chip = 'rounded-lg border px-2 py-1.5 text-[11px] font-extrabold whitespace-nowrap'
+  const chip = 'min-h-[44px] rounded-xl border px-2.5 text-xs font-extrabold whitespace-nowrap'
   return (
     <div className="shrink-0 space-y-2 border-b border-slate-200 bg-slate-100 px-3 py-2">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex min-w-0 items-center gap-1">
           <span className="truncate text-xs font-extrabold text-slate-900">{unit.name}</span>
-          <span className="shrink-0 text-[11px] font-extrabold whitespace-nowrap text-indigo-700 tabular-nums">총 {qty}개</span>
+          <span className="shrink-0 text-xs font-extrabold whitespace-nowrap text-indigo-700 tabular-nums">총 {qty}개</span>
           {!locked ? (
-            <span className="flex shrink-0">
-              <button type="button" aria-label="호수명 수정" onClick={onRename} className="p-2 text-slate-600">
+            <span className="flex shrink-0 items-center">
+              <button
+                type="button"
+                aria-label="호수명 수정"
+                onClick={onRename}
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-600"
+              >
                 <Pencil className="h-4 w-4" />
               </button>
-              <button type="button" aria-label="호수 삭제" disabled={deleting} onClick={onDelete} className="p-2 text-rose-600 disabled:opacity-40">
+              <button
+                type="button"
+                aria-label="호수 삭제"
+                disabled={deleting}
+                onClick={onDelete}
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-rose-600 disabled:opacity-40"
+              >
                 <Trash2 className="h-4 w-4" />
               </button>
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1.5">
           <select
             aria-label="세대 상태"
             disabled={locked}
@@ -369,10 +538,12 @@ function UnitBar({ unit, locked, mineOnly, canCopy, deleting, onRename, onDelete
           </button>
         </div>
       </div>
-      <div className="flex items-center justify-between gap-2">
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
-          <label className={`${chip} flex shrink-0 items-center gap-1 ${locked ? 'border-slate-300 bg-slate-200 text-slate-400' : 'cursor-pointer border-indigo-200 bg-white text-indigo-700'}`}>
-            <Camera className="h-3.5 w-3.5" /> 세대사진({photos.length})
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto">
+          <label
+            className={`${chip} flex shrink-0 items-center gap-1 ${locked ? 'border-slate-300 bg-slate-200 text-slate-400' : 'cursor-pointer border-indigo-200 bg-white text-indigo-700'}`}
+          >
+            <Camera className="h-4 w-4" /> 세대사진({photos.length})
             <input
               type="file"
               accept="image/*"
@@ -385,10 +556,10 @@ function UnitBar({ unit, locked, mineOnly, canCopy, deleting, onRename, onDelete
             />
           </label>
           <button type="button" onClick={onFiles} className={`${chip} flex shrink-0 items-center gap-1 border-indigo-200 bg-white text-indigo-700`}>
-            <Paperclip className="h-3.5 w-3.5" /> 파일첨부({fileCount})
+            <Paperclip className="h-4 w-4" /> 파일첨부({fileCount})
           </button>
           {photos.map((p) => (
-            <PhotoThumb key={p.id} photo={p} editable={!locked} className="h-8 w-8 shrink-0 rounded-lg border-2 border-indigo-400" />
+            <PhotoThumb key={p.id} photo={p} editable={!locked} className="h-11 w-11 shrink-0 rounded-xl border-2 border-indigo-400" />
           ))}
         </div>
         <button
@@ -413,10 +584,10 @@ function RowCard({ no, row: m, site, photoCount, onOpen }: RowCardProps) {
     <button type="button" onClick={onOpen} className={`block w-full space-y-1.5 rounded-2xl border-2 p-3 text-left shadow-sm active:scale-[0.99] ${border}`}>
       <div className="flex flex-nowrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="shrink-0 text-[11px] font-extrabold text-slate-400 tabular-nums">#{no}</span>
+          <span className="shrink-0 text-xs font-extrabold text-slate-400 tabular-nums">#{no}</span>
           <span className="truncate text-sm font-extrabold text-slate-900">{m.location}</span>
           {!m.is_verified ? (
-            <span className="shrink-0 rounded bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold whitespace-nowrap text-slate-950">미검토</span>
+            <span className="shrink-0 rounded bg-amber-400 px-1.5 py-0.5 text-xs font-extrabold whitespace-nowrap text-slate-950">미검토</span>
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
@@ -426,21 +597,21 @@ function RowCard({ no, row: m, site, photoCount, onOpen }: RowCardProps) {
           <span className="shrink-0 rounded-lg bg-indigo-600 px-2 py-0.5 text-xs font-extrabold whitespace-nowrap text-white tabular-nums">{m.quantity}개</span>
         </div>
       </div>
-      <div className="flex items-center justify-between gap-2 text-[11px]">
+      <div className="flex items-center justify-between gap-2 text-xs">
         <span className={`truncate font-bold ${diffs.length ? 'text-indigo-700' : 'text-slate-400'}`}>
           {diffs.length ? `★변경: ${diffs.join(' · ')}` : '현장 기본옵션 동일'}
         </span>
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-          <span className="text-[10px] font-bold text-slate-400">{m.measurer_name}</span>
+          <span className="text-xs font-bold text-slate-400">{m.measurer_name}</span>
           {photoCount > 0 ? (
-            <span className="flex items-center gap-0.5 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-800">
-              <Image className="h-3 w-3" />
+            <span className="flex items-center gap-0.5 rounded bg-sky-100 px-1.5 py-0.5 text-xs font-extrabold text-sky-800">
+              <Image className="h-3.5 w-3.5" />
               {photoCount}
             </span>
           ) : null}
         </div>
       </div>
-      {m.remarks ? <div className="truncate rounded-lg bg-rose-50 px-2 py-1 text-[11px] font-bold text-rose-700">비고: {m.remarks}</div> : null}
+      {m.remarks ? <div className="truncate rounded-lg bg-rose-50 px-2 py-1 text-xs font-bold text-rose-700">비고: {m.remarks}</div> : null}
     </button>
   )
 }

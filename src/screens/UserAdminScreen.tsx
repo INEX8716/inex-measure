@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { ArrowLeft, Shield, Smartphone, Monitor, UserPlus, X } from 'lucide-react'
+import { ArrowLeft, Copy, RefreshCw, Shield, Smartphone, Monitor, UserPlus, X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider.tsx'
 import { formatShortDateTime } from '../lib/format.ts'
 import { isValidLoginId, normalizeLoginId } from '../lib/loginId.ts'
 import { manageUsers } from '../lib/manageUsers.ts'
 import { supabase } from '../lib/supabase.ts'
 import { ROLE_META, toProfile, type Profile, type ProfileRow, type Role } from '../types/profile.ts'
+import { generateTempPassword, MIN_PASSWORD, passwordProblem } from '../utils/password.ts'
 
 type UserAdminScreenProps = {
   onBack: () => void
@@ -19,12 +20,14 @@ type FormState = {
   phone: string
 }
 
-const EMPTY_FORM: FormState = {
-  loginId: '',
-  password: '123456',
-  name: '',
-  role: 'FIELD',
-  phone: '',
+function newEmptyForm(): FormState {
+  return {
+    loginId: '',
+    password: generateTempPassword(),
+    name: '',
+    role: 'FIELD',
+    phone: '',
+  }
 }
 
 const ROLE_OPTIONS: { code: Role; title: string; desc: string; icon: typeof Smartphone }[] = [
@@ -56,7 +59,8 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
   const [toast, setToast] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [editing, setEditing] = useState<Profile | null | undefined>(undefined)
-  const [form, setForm] = useState<FormState>(EMPTY_FORM)
+  const [form, setForm] = useState<FormState>(() => newEmptyForm())
+  const [issuedTemp, setIssuedTemp] = useState<{ loginId: string; password: string } | null>(null)
 
   const showToast = useCallback((message: string) => {
     setToast(message)
@@ -102,7 +106,7 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
 
   function openCreate() {
     setEditing(null)
-    setForm(EMPTY_FORM)
+    setForm(newEmptyForm())
     setError('')
   }
 
@@ -132,13 +136,13 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
       setError('사용자 이름을 입력해 주세요.')
       return
     }
-    if (!editing && password.length < 6) {
-      setError('비밀번호는 6자 이상 입력해 주세요.')
-      return
-    }
-    if (editing && password && password.length < 6) {
-      setError('비밀번호는 6자 이상 입력해 주세요.')
-      return
+    const targetLoginId = editing ? editing.loginId : loginId
+    if (!editing || password) {
+      const pwError = passwordProblem(password, targetLoginId)
+      if (pwError) {
+        setError(pwError)
+        return
+      }
     }
 
     setBusyId(editing?.id ?? 'new')
@@ -164,6 +168,7 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
           phone: form.phone.trim(),
         })
         showToast(`아이디 '${loginId}' (${name})가 발급되었습니다.`)
+        setIssuedTemp({ loginId, password })
       }
       setEditing(undefined)
       await loadUsers()
@@ -175,16 +180,27 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
   }
 
   async function resetPassword(user: Profile) {
-    if (!confirm(`'${user.loginId}' (${user.name}) 비밀번호를 123456으로 초기화할까요?`)) return
+    if (!confirm(`'${user.loginId}' 비밀번호를 임시 비밀번호로 바꿀까요?`)) return
     setBusyId(user.id)
     setError('')
     try {
-      await manageUsers({ action: 'reset_password', userId: user.id, password: '123456' })
-      showToast(`'${user.loginId}' 비밀번호가 123456으로 초기화되었습니다.`)
+      const temp = generateTempPassword()
+      await manageUsers({ action: 'reset_password', userId: user.id, password: temp })
+      setIssuedTemp({ loginId: user.loginId, password: temp })
+      showToast(`'${user.loginId}' 임시 비밀번호가 발급되었습니다.`)
     } catch (resetError) {
       setError(resetError instanceof Error ? resetError.message : '비밀번호 초기화에 실패했습니다.')
     } finally {
       setBusyId(null)
+    }
+  }
+
+  async function copyTempPassword(info: { loginId: string; password: string }) {
+    try {
+      await navigator.clipboard.writeText(`아이디 ${info.loginId} / 임시 비밀번호 ${info.password}`)
+      showToast('임시 비밀번호를 복사했습니다.')
+    } catch {
+      showToast('복사에 실패했습니다. 직접 선택해 복사해 주세요.')
     }
   }
 
@@ -423,20 +439,6 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-[11px] font-extrabold text-slate-600">
-                  {editing ? '비밀번호 (변경 시)' : '비밀번호'}
-                </span>
-                <input
-                  value={form.password}
-                  onChange={(event) => setForm((prev) => ({ ...prev, password: event.target.value }))}
-                  placeholder={editing ? '비워 두면 유지' : '6자 이상 입력 (기본: 123456)'}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-bold"
-                />
-                <span className="mt-1 block text-[10px] text-slate-500">
-                  {editing ? '변경할 때만 6자 이상 입력' : '6자 이상 입력 (기본: 123456)'}
-                </span>
-              </label>
-              <label className="block">
                 <span className="mb-1 block text-[11px] font-extrabold text-slate-600">사용자 이름</span>
                 <input
                   value={form.name}
@@ -445,7 +447,34 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
                   className="w-full rounded-xl border border-slate-300 px-3 py-2.5 font-extrabold"
                 />
               </label>
-              <label className="block">
+              <div className="col-span-2 block">
+                <label htmlFor="adminUserPassword" className="mb-1 block text-[11px] font-extrabold text-slate-600">
+                  {editing ? '비밀번호 (변경 시)' : '임시 비밀번호'}
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    id="adminUserPassword"
+                    value={form.password}
+                    onChange={(event) => setForm((prev) => ({ ...prev, password: event.target.value }))}
+                    placeholder={editing ? '비워 두면 유지' : `${MIN_PASSWORD}자 이상 입력`}
+                    className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2.5 font-mono font-bold"
+                  />
+                  {!editing ? (
+                    <button
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, password: generateTempPassword() }))}
+                      className="flex shrink-0 items-center gap-1 rounded-xl border border-slate-300 bg-slate-100 px-3 py-2.5 text-[11px] font-extrabold whitespace-nowrap text-slate-800 hover:bg-slate-200"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      새로 만들기
+                    </button>
+                  ) : null}
+                </div>
+                <span className="mt-1 block text-[10px] text-slate-500">
+                  {editing ? `변경할 때만 ${MIN_PASSWORD}자 이상 입력` : `${MIN_PASSWORD}자 이상. 첫 로그인 때 본인이 새 비밀번호로 바꿉니다.`}
+                </span>
+              </div>
+              <label className="col-span-2 block">
                 <span className="mb-1 block text-[11px] font-extrabold text-slate-600">연락처</span>
                 <input
                   value={form.phone}
@@ -479,6 +508,56 @@ export function UserAdminScreen({ onBack }: UserAdminScreenProps) {
               </button>
             </div>
           </form>
+        </div>
+      ) : null}
+
+      {issuedTemp ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-sm space-y-4 rounded-3xl bg-white p-5 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="text-base font-extrabold text-slate-900">임시 비밀번호 안내</h2>
+              <button
+                type="button"
+                aria-label="닫기"
+                onClick={() => setIssuedTemp(null)}
+                className="-m-1 p-1.5 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="rounded-2xl border border-indigo-200 bg-indigo-50 p-3.5 text-center">
+              <p className="select-all font-mono text-sm font-extrabold text-slate-900">
+                아이디 {issuedTemp.loginId} / 임시 비밀번호 {issuedTemp.password}
+              </p>
+            </div>
+            <p className="text-xs font-bold text-slate-700">
+              사용자에게 전달하세요. 첫 로그인 때 새 비밀번호로 바꾸게 됩니다.
+            </p>
+            <p className="text-[11px] font-semibold text-rose-600">
+              이 창을 닫으면 임시 비밀번호를 다시 확인할 수 없습니다.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void copyTempPassword(issuedTemp)}
+                className="flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 text-xs font-extrabold text-white shadow hover:bg-indigo-700"
+              >
+                <Copy className="h-4 w-4" />
+                복사
+              </button>
+              <button
+                type="button"
+                onClick={() => setIssuedTemp(null)}
+                className="min-h-[46px] flex-1 rounded-xl bg-slate-100 text-xs font-extrabold text-slate-700 hover:bg-slate-200"
+              >
+                닫기
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
 

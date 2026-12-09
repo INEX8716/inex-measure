@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { canvasToJpeg, getPhotoBlob, loadImage, usePhotoUrl } from '../lib/photo.ts'
 import { deletePhotos, replacePhotoBlob } from '../lib/offlineDb.ts'
 import { usePhotoCanvas } from '../lib/usePhotoCanvas.ts'
+import { useBackClose } from '../lib/useBackClose.ts'
 import { toast, toastError } from '../lib/toast.ts'
 import type { Photo } from '../types/measure.ts'
 import { downloadBlob } from '../utils/download.ts'
@@ -19,6 +20,7 @@ type MarkupProps = {
 
 /** 대화면 사진 보기: 휠·핀치 확대, 화면 이동, 빨간 펜 마킹 */
 export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: MarkupProps) {
+  useBackClose(onClose)
   const { canvasRef, areaRef, view, mode, setMode, dirty, panning, setImage, clear, ...zoom } = usePhotoCanvas(!!onSave)
   const loadRef = useRef(load)
   const [status, setStatus] = useState<'loading' | 'ready' | 'saving' | string>('loading')
@@ -64,8 +66,8 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
     }
   }
 
-  const button = 'rounded-xl px-3 py-2 text-xs font-extrabold disabled:opacity-40'
-  const tool = 'flex min-h-9 items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-extrabold whitespace-nowrap disabled:opacity-40'
+  const button = 'min-h-[44px] rounded-xl px-3 py-2 text-xs font-extrabold disabled:opacity-40'
+  const tool = 'flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-extrabold whitespace-nowrap disabled:opacity-40'
   const ready = status === 'ready' || status === 'saving'
   return createPortal(
     <div role="dialog" aria-modal="true" className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/90">
@@ -73,9 +75,14 @@ export function PhotoMarkupModal({ load, fileName, onClose, onSave, onDelete }: 
         <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-2">
           <div className="min-w-0">
             <h3 className="text-sm font-extrabold">사진 보기{onSave ? ' · 손글씨 마킹' : ''}</h3>
-            <p className="truncate text-[11px] text-slate-400">{fileName}</p>
+            <p className="truncate text-xs text-slate-400">{fileName}</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="닫기" className="p-1.5 text-slate-400 hover:text-white">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="닫기"
+            className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-slate-400 hover:text-white"
+          >
             <X className="h-5 w-5" />
           </button>
         </div>

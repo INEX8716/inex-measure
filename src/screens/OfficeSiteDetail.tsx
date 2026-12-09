@@ -3,17 +3,18 @@ import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider.tsx'
 import { AttachmentCard } from '../components/AttachmentCard.tsx'
 import { FileInputButton } from '../components/FileInputButton.tsx'
+import { EditRowModal } from '../components/office/EditRowModal.tsx'
 import { ApprovalButton, OriginBadge } from '../components/OriginBadge.tsx'
 import { SiteModal } from '../components/SiteModal.tsx'
 import { StatusBadge } from '../components/StatusBadge.tsx'
 import { UnitManagerModal } from '../components/UnitManagerModal.tsx'
 import { formatShortDateTime } from '../lib/format.ts'
+import { removeItem } from '../lib/measureActions.ts'
 import { patchRow } from '../lib/offlineDb.ts'
-import { deleteAllFiles, downloadExcel, toggleLock, trashSite } from '../lib/officeActions.ts'
+import { deleteAllFiles, downloadExcel, officeUpdateRow, toggleLock, trashSite } from '../lib/officeActions.ts'
 import { getPhotoBlob } from '../lib/photo.ts'
-import { aggregateRows, siteTotals, type SiteBundle } from '../lib/siteModel.ts'
-import { callRpc, sb } from '../lib/supabase.ts'
-import { syncNow } from '../lib/sync.ts'
+import { aggregateRows, changedOptions, previousValues, siteTotals, type SiteBundle } from '../lib/siteModel.ts'
+import { sb } from '../lib/supabase.ts'
 import { toast, toastError } from '../lib/toast.ts'
 import { useBundles } from '../lib/useLive.ts'
 import type { EditLog, Measurement, Site } from '../types/measure.ts'
@@ -45,6 +46,7 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
   const { profile } = useAuth()
   const [tab, setTab] = useState<Tab>('aggregate')
   const [measurer, setMeasurer] = useState('전체')
+  const [unverifiedOnly, setUnverifiedOnly] = useState(false)
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [managingUnits, setManagingUnits] = useState(false)
@@ -79,7 +81,7 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
   const tabs: [Tab, string][] = [
     ['aggregate', `제작·발주 집계표 (총 ${grandTotal}개)`],
     ['detail', `동·호수별 실측 상세 (${totals.totalRows}행)`],
-    ['logs', `사무실 수정 이력 (${logs?.length ?? '-'})`],
+    ['logs', `수정·삭제 이력 (${logs?.length ?? '-'})`],
   ]
 
   return (
@@ -133,6 +135,26 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
         </div>
       </div>
 
+      {totals.unverified > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-extrabold text-amber-950 shadow-sm">
+          <span>⚠ 복사 후 현장에서 확인하지 않은 미검토 치수 {totals.unverified}건이 있습니다.</span>
+          <button
+            type="button"
+            onClick={() => {
+              if (tab === 'detail' && unverifiedOnly) {
+                setUnverifiedOnly(false)
+              } else {
+                setTab('detail')
+                setUnverifiedOnly(true)
+              }
+            }}
+            className="rounded-xl border border-amber-400 bg-amber-400 px-3 py-1.5 text-xs font-extrabold whitespace-nowrap text-slate-950 hover:bg-amber-300"
+          >
+            {tab === 'detail' && unverifiedOnly ? '전체 행 보기' : '미검토만 보기'}
+          </button>
+        </div>
+      ) : null}
+
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
         <MemoBox key={site.office_memo} site={site} />
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3 text-xs">
@@ -149,7 +171,12 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
                 <CommitInput
                   numeric
                   value={String(site[key])}
-                  onCommit={(v) => patchRow('sites', site.id, { [key]: Number(v) || 0, updated_at: new Date().toISOString() })}
+                  onCommit={async (v) => {
+                    const next = Number(v) || 0
+                    if (next === site[key]) return
+                    if (!confirm('공제를 바꾸면 이 현장의 모든 제작 치수가 바뀝니다. 바꿀까요?')) return
+                    await patchRow('sites', site.id, { [key]: next, updated_at: new Date().toISOString() })
+                  }}
                   className="w-14 rounded-lg border border-slate-300 px-2 py-1 text-center font-extrabold tabular-nums"
                 />
               </label>
@@ -187,7 +214,15 @@ function Detail({ bundle, onBack }: { bundle: SiteBundle; onBack: () => void }) 
       </div>
 
       {tab === 'aggregate' ? <AggregateTable bundle={bundle} measurer={measurer} /> : null}
-      {tab === 'detail' ? <DetailTable bundle={bundle} measurer={measurer} onEdited={() => void loadLogs()} /> : null}
+      {tab === 'detail' ? (
+        <DetailTable
+          bundle={bundle}
+          measurer={measurer}
+          unverifiedOnly={unverifiedOnly}
+          onClearUnverified={() => setUnverifiedOnly(false)}
+          onEdited={() => void loadLogs()}
+        />
+      ) : null}
       {tab === 'logs' ? <LogList logs={logs} /> : null}
 
       <section className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -352,18 +387,61 @@ function AggregateTable({ bundle, measurer }: { bundle: SiteBundle; measurer: st
 
 type EditField = 'width_l' | 'height_h' | 'quantity' | 'remarks'
 
-function DetailTable({ bundle, measurer, onEdited }: { bundle: SiteBundle; measurer: string; onEdited: () => void }) {
+function DetailTable({
+  bundle,
+  measurer,
+  unverifiedOnly,
+  onClearUnverified,
+  onEdited,
+}: {
+  bundle: SiteBundle
+  measurer: string
+  unverifiedOnly: boolean
+  onClearUnverified: () => void
+  onEdited: () => void
+}) {
+  const [editingTarget, setEditingTarget] = useState<{ unitName: string; row: Measurement } | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
   const rows = bundle.units.flatMap((unit) =>
-    unit.measurements.filter((m) => measurer === '전체' || m.measurer_name === measurer).map((row) => ({ unit, row })),
+    unit.measurements
+      .filter((m) => (measurer === '전체' || m.measurer_name === measurer) && (!unverifiedOnly || !m.is_verified))
+      .map((row) => ({ unit, row })),
   )
 
   async function edit(row: Measurement, field: EditField, value: string) {
-    // 아직 서버에 안 올라간 행일 수 있으므로 먼저 보낸다
-    await syncNow('flush')
-    await callRpc('office_edit_measurement', { p_id: row.id, p_field: field, p_value: value })
-    await syncNow('full')
-    toast('사무실 직접 수정 완료 · 이력 기록됨')
+    if (field === 'remarks') {
+      await officeUpdateRow(row, { remarks: value })
+    } else {
+      const num = Number(value)
+      if (!Number.isFinite(num) || num < 1) throw new Error('1 이상의 숫자를 입력해 주세요.')
+      await officeUpdateRow(row, { [field]: num })
+    }
     onEdited()
+  }
+
+  async function verify(row: Measurement) {
+    setBusyId(row.id)
+    try {
+      await officeUpdateRow(row, { is_verified: true })
+      onEdited()
+    } catch (error) {
+      toastError(error)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  async function removeRow(unitName: string, row: Measurement) {
+    if (!confirm(`${unitName} '${row.location}' 행을 삭제할까요? 삭제 이력이 남습니다.`)) return
+    setBusyId(row.id)
+    try {
+      await removeItem(row)
+      onEdited()
+    } catch (error) {
+      toastError(error)
+    } finally {
+      setBusyId(null)
+    }
   }
 
   const cell = (row: Measurement, field: EditField, label: string, width: string) => (
@@ -378,53 +456,125 @@ function DetailTable({ bundle, measurer, onEdited }: { bundle: SiteBundle; measu
 
   return (
     <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <p className="border-b border-indigo-200 bg-indigo-50 px-4 py-2.5 text-[11px] font-extrabold text-indigo-950">
-        * 잠금을 풀지 않고도 치수·수량·특기사항을 바로 수정할 수 있으며, 모든 수정 내역은 [수정 이력] 탭에 자동 기록됩니다.
-      </p>
-      <table className="w-full min-w-[1000px] border-collapse text-left text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 bg-indigo-50 px-4 py-2.5 text-[11px] font-extrabold text-indigo-950">
+        <p>잠금을 풀지 않고도 위치·치수·수량·옵션·특기사항을 고치거나 행을 삭제할 수 있으며, 모든 수정·삭제는 [수정 이력] 탭에 기록됩니다.</p>
+        {unverifiedOnly ? (
+          <div className="flex items-center gap-1.5">
+            <span className="rounded-md bg-amber-300 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">미검토만 표시 중</span>
+            <button
+              type="button"
+              onClick={onClearUnverified}
+              className="rounded-md border border-indigo-300 bg-white px-2 py-0.5 text-[10px] font-extrabold text-indigo-800 hover:bg-indigo-100"
+            >
+              전체 보기
+            </button>
+          </div>
+        ) : null}
+      </div>
+      <table className="w-full min-w-[1100px] border-collapse text-left text-xs">
         <thead>
           <tr className="bg-slate-900 font-extrabold text-white">
-            {['동·호수', '위치', '차수/변경', 'L (mm)', 'H (mm)', '수량', '캡/색상', '특기사항', '실측자 / 시각'].map((h) => (
-              <th key={h} className="p-2.5">
+            {['동·호수', '위치', '차수/변경', 'L (mm)', 'H (mm)', '수량', '옵션', '특기사항', '실측자 / 시각', '관리'].map((h) => (
+              <th key={h} className={`p-2.5 ${h === '관리' ? 'text-right' : ''}`}>
                 {h}
               </th>
             ))}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-200">
-          {rows.map(({ unit, row }) => (
-            <tr key={row.id} className={row.diff_status === 'new' ? 'bg-emerald-50' : row.diff_status === 'modified' ? 'bg-amber-50' : ''}>
-              <td className="p-2.5 font-extrabold whitespace-nowrap">
-                {unit.name} <span className="text-[10px] font-bold text-slate-400">({unit.status})</span>
-              </td>
-              <td className="p-2.5 font-bold">{row.location}</td>
-              <td className="p-2.5 text-[10px] font-extrabold whitespace-nowrap">
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">{row.submission_round ? `${row.submission_round}차` : '미전송'}</span>
-                {row.diff_status === 'new' ? <span className="ml-1 rounded bg-emerald-600 px-1.5 py-0.5 text-white">신규</span> : null}
-                {row.diff_status === 'modified' ? <span className="ml-1 rounded bg-amber-500 px-1.5 py-0.5 text-slate-950">수정</span> : null}
-                {row.diff_status === 'modified' && row.prev_snapshot ? (
-                  <div className="mt-0.5 text-amber-800">
-                    이전: {row.prev_snapshot.width_l}×{row.prev_snapshot.height_h} ({row.prev_snapshot.quantity}개)
-                    {(row.prev_snapshot.remarks ?? '') !== (row.remarks ?? '') ? ` 비고: ${row.prev_snapshot.remarks || '없음'}` : ''}
+          {rows.map(({ unit, row }) => {
+            const prev = row.diff_status === 'modified' ? previousValues(row) : []
+            const optDiffs = changedOptions({ ...bundle.site.default_options, ...row.options }, bundle.site.default_options)
+            const rowTone = !row.is_verified
+              ? 'bg-amber-50'
+              : row.diff_status === 'new'
+                ? 'bg-emerald-50'
+                : row.diff_status === 'modified'
+                  ? 'bg-amber-50'
+                  : ''
+            return (
+              <tr key={row.id} className={rowTone}>
+                <td className="p-2.5 font-extrabold whitespace-nowrap">
+                  {unit.name} <span className="text-[10px] font-bold text-slate-400">({unit.status})</span>
+                </td>
+                <td className="p-2.5 font-bold whitespace-nowrap">{row.location}</td>
+                <td className="p-2.5 text-[10px] font-extrabold whitespace-nowrap">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
+                      {row.submission_round ? `${row.submission_round}차` : '미전송'}
+                    </span>
+                    {row.diff_status === 'new' ? <span className="rounded bg-emerald-600 px-1.5 py-0.5 text-white">신규</span> : null}
+                    {row.diff_status === 'modified' ? <span className="rounded bg-amber-500 px-1.5 py-0.5 text-slate-950">수정</span> : null}
+                    {!row.is_verified ? (
+                      <>
+                        <span className="rounded bg-amber-400 px-1.5 py-0.5 text-slate-950">미검토</span>
+                        <button
+                          type="button"
+                          disabled={busyId === row.id}
+                          onClick={() => void verify(row)}
+                          className="rounded border border-amber-500 bg-white px-1.5 py-0.5 text-[10px] font-extrabold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                        >
+                          확인
+                        </button>
+                      </>
+                    ) : null}
                   </div>
-                ) : null}
-              </td>
-              <td className="p-2">{cell(row, 'width_l', '가로', 'w-20')}</td>
-              <td className="p-2">{cell(row, 'height_h', '세로', 'w-20')}</td>
-              <td className="p-2">{cell(row, 'quantity', '수량', 'w-14')}</td>
-              <td className="p-2.5 font-mono font-bold whitespace-nowrap">
-                {row.options.capColor} / {row.options.frameColor}
-              </td>
-              <td className="p-2">{cell(row, 'remarks', '특기사항', 'w-full min-w-[160px]')}</td>
-              <td className="p-2.5 whitespace-nowrap">
-                <div className="font-extrabold text-slate-800">{row.measurer_name}</div>
-                <div className="text-[10px] text-slate-400 tabular-nums">{formatShortDateTime(row.updated_at)}</div>
-              </td>
-            </tr>
-          ))}
+                  {prev.length > 0 ? <div className="mt-0.5 max-w-[240px] whitespace-normal text-amber-800">이전: {prev.join(' · ')}</div> : null}
+                </td>
+                <td className="p-2">{cell(row, 'width_l', '가로', 'w-20')}</td>
+                <td className="p-2">{cell(row, 'height_h', '세로', 'w-20')}</td>
+                <td className="p-2">{cell(row, 'quantity', '수량', 'w-14')}</td>
+                <td className="max-w-[200px] p-2.5 text-[11px] font-bold">
+                  {optDiffs.length > 0 ? (
+                    <span className="text-indigo-700">{optDiffs.join(' · ')}</span>
+                  ) : (
+                    <span className="text-slate-400">기본</span>
+                  )}
+                </td>
+                <td className="p-2">{cell(row, 'remarks', '특기사항', 'w-full min-w-[150px]')}</td>
+                <td className="p-2.5 whitespace-nowrap">
+                  <div className="font-extrabold text-slate-800">{row.measurer_name}</div>
+                  <div className="text-[10px] text-slate-400 tabular-nums">{formatShortDateTime(row.updated_at)}</div>
+                </td>
+                <td className="p-2.5 whitespace-nowrap">
+                  <div className="flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      disabled={busyId === row.id}
+                      onClick={() => setEditingTarget({ unitName: unit.name, row })}
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-extrabold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      수정
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyId === row.id}
+                      onClick={() => void removeRow(unit.name, row)}
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      삭제
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
-      {rows.length === 0 ? <p className="p-8 text-center text-xs font-bold text-slate-400">표시할 실측 데이터가 없습니다.</p> : null}
+      {rows.length === 0 ? (
+        <p className="p-8 text-center text-xs font-bold text-slate-400">
+          {unverifiedOnly ? '미검토 실측 데이터가 없습니다.' : '표시할 실측 데이터가 없습니다.'}
+        </p>
+      ) : null}
+      {editingTarget ? (
+        <EditRowModal
+          site={bundle.site}
+          unitName={editingTarget.unitName}
+          row={editingTarget.row}
+          onClose={() => setEditingTarget(null)}
+          onSaved={onEdited}
+        />
+      ) : null}
     </div>
   )
 }
@@ -433,7 +583,7 @@ function LogList({ logs }: { logs: EditLog[] | null }) {
   return (
     <div className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white p-4 text-xs shadow-sm">
       {!logs?.length ? (
-        <p className="py-6 text-center font-bold text-slate-400">{logs ? '아직 사무실 직접 수정 이력이 없습니다.' : '이력을 불러오지 못했습니다.'}</p>
+        <p className="py-6 text-center font-bold text-slate-400">{logs ? '아직 수정·삭제 이력이 없습니다.' : '이력을 불러오지 못했습니다.'}</p>
       ) : null}
       {logs?.map((l) => (
         <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">

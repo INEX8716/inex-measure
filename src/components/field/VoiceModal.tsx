@@ -167,7 +167,7 @@ export function VoiceModal({ defaultOptions, lastUnitName, onClose, onResult }: 
   return (
     <Modal title="음성 자유 발화 입력" onClose={onClose}>
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[11px] font-bold text-slate-500">
+        <p className="text-xs font-bold text-slate-500">
           기준 호수: <span className="text-indigo-700">{lastUnitName ?? '없음'}</span> (호수만 말하면 동 자동 유지)
         </p>
         <button
@@ -178,9 +178,9 @@ export function VoiceModal({ defaultOptions, lastUnitName, onClose, onResult }: 
             setTtsOn(!tts)
             setTts(!tts)
           }}
-          className="rounded-lg p-1.5 text-slate-500"
+          className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
         >
-          {tts ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          {tts ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
         </button>
       </div>
 
@@ -196,7 +196,7 @@ export function VoiceModal({ defaultOptions, lastUnitName, onClose, onResult }: 
             type="button"
             disabled={phase !== 'idle'}
             onClick={() => setMode(value)}
-            className={`rounded-lg py-2 ${mode === value ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}`}
+            className={`min-h-[44px] rounded-lg py-2 ${mode === value ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-500'}`}
           >
             {name}
           </button>
@@ -227,15 +227,15 @@ export function VoiceModal({ defaultOptions, lastUnitName, onClose, onResult }: 
         className="w-full rounded-2xl border-2 border-slate-300 p-3 text-base font-bold focus:border-indigo-600 focus:outline-none sm:text-xs"
       />
 
-      <details className="text-[11px]">
-        <summary className="cursor-pointer font-extrabold text-slate-500">말하기 예시</summary>
+      <details className="text-xs">
+        <summary className="flex min-h-[44px] cursor-pointer items-center font-extrabold text-slate-500">말하기 예시</summary>
         <div className="mt-1.5 space-y-1.5">
           {EXAMPLES.map((ex) => (
             <button
               key={ex}
               type="button"
               onClick={() => setText(ex)}
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left font-semibold text-slate-700"
+              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs font-semibold text-slate-700"
             >
               "{ex}"
             </button>
