@@ -29,8 +29,8 @@ export function AppHeader({ profile, route, onNavigate, onLogout }: AppHeaderPro
             INEX
           </span>
           <span className="hidden text-sm font-extrabold whitespace-nowrap sm:inline">현장실측</span>
-          <div className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-2 py-1 text-[11px]">
-            <span className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${roleTone}`}>{role.short}</span>
+          <div className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-2 py-1 text-xs">
+            <span className={`rounded px-1.5 py-0.5 text-xs font-extrabold ${roleTone}`}>{role.short}</span>
             <span className="font-extrabold whitespace-nowrap">{profile.name}</span>
             <span className="hidden text-slate-400 sm:inline">({profile.loginId})</span>
           </div>
@@ -72,7 +72,7 @@ export function AppHeader({ profile, route, onNavigate, onLogout }: AppHeaderPro
             </button>
           </div>
         ) : (
-          <div className="hidden items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-slate-400 md:flex">
+          <div className="hidden items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-400 md:flex">
             {profile.role === 'OFFICE' ? '사무실 접수원 전용 모드' : '현장 실측자 전용 모드'}
           </div>
         )}
@@ -84,7 +84,7 @@ export function AppHeader({ profile, route, onNavigate, onLogout }: AppHeaderPro
           type="button"
           onClick={onLogout}
           aria-label="계정전환"
-          className="flex items-center gap-1 rounded-lg bg-rose-600/90 px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap text-white hover:bg-rose-600"
+          className="flex items-center gap-1 rounded-lg bg-rose-600/90 px-2.5 py-1.5 text-xs font-extrabold whitespace-nowrap text-white hover:bg-rose-600"
         >
           <LogOut className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">계정전환</span>

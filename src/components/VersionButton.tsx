@@ -14,7 +14,7 @@ export function VersionButton() {
         setBusy(true)
         void checkForUpdate().finally(() => setBusy(false))
       }}
-      className="flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-extrabold whitespace-nowrap text-slate-300 hover:text-white"
+      className="flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-extrabold whitespace-nowrap text-slate-300 hover:text-white"
     >
       <span className="tabular-nums">v{__APP_VERSION__}</span>
       <RotateCw className={`h-3 w-3 ${busy ? 'animate-spin' : ''}`} />

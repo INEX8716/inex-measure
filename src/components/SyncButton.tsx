@@ -39,7 +39,7 @@ export function SyncButton() {
         aria-label="동기화"
         title={sync.lastSyncedAt ? `마지막 동기화 ${formatShortDateTime(sync.lastSyncedAt)}` : '동기화 전'}
         onClick={() => void run()}
-        className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-extrabold whitespace-nowrap ${tone}`}
+        className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-extrabold whitespace-nowrap ${tone}`}
       >
         {failed.length ? (
           <AlertTriangle className="h-3.5 w-3.5" />
