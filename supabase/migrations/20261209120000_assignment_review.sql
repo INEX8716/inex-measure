@@ -260,20 +260,9 @@ create trigger log_site_deduction after update on public.sites
   for each row execute function public.log_site_deduction();
 
 -- 4. 비밀번호 변경 요구 -----------------------------------------------------------
--- 기존 계정은 초기 비밀번호(123456)를 그대로 쓰는 경우에만 변경을 요구한다. 확인할 수 없으면 전원에게 요구한다.
-do $$
-begin
-  if not exists (select 1 from information_schema.columns
-                 where table_schema = 'public' and table_name = 'profiles' and column_name = 'must_change_password') then
-    alter table public.profiles add column must_change_password boolean not null default false;
-    begin
-      update public.profiles p set must_change_password = true
-      from auth.users u where u.id = p.id and u.encrypted_password = extensions.crypt('123456', u.encrypted_password);
-    exception when others then
-      update public.profiles set must_change_password = true;
-    end;
-  end if;
-end $$;
+-- 테스트 기간에는 기존 계정에 변경을 요구하지 않는다.
+-- 정식 배포 때 docs/access-and-review.md의 '정식 배포 때 할 일'에 있는 SQL로 123456 계정에 요구한다.
+alter table public.profiles add column if not exists must_change_password boolean not null default false;
 
 create or replace function public.password_changed() returns void
 language sql security definer set search_path = public as

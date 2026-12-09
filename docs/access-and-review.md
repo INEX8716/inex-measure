@@ -1,6 +1,7 @@
 # 권한 · 전송 · 입력 보존 구조 (v1.6.0)
 
 DB 변경: `supabase/migrations/20261209120000_assignment_review.sql`. **새 앱을 배포하기 전에 먼저 적용한다.**
+manage-users 함수 변경은 정식 배포 때 함께 배포한다(아래 5).
 (새 앱은 `sites.assignee_ids`, `profiles.must_change_password`, `office_update_measurement`를 쓴다.)
 
 ## 1. 현장 담당자 (담당자만 접근)
@@ -32,11 +33,23 @@ DB 변경: `supabase/migrations/20261209120000_assignment_review.sql`. **새 앱
   미검토·미전송 행이 있으면 다시 묻는다. 접수완료(잠금) 때도 미검토 건수를 알린다.
 
 ## 5. 비밀번호
-- 기본 비밀번호(123456)는 없다. 관리자가 계정을 만들거나 초기화하면 임시 비밀번호(10자)를 만들어 한 번 보여 준다.
-- 비밀번호 기준: 8자 이상, 흔한 값·같은 글자 반복·아이디 포함 금지 (`src/utils/password.ts`, manage-users 함수 동일).
-- `profiles.must_change_password` — 새 계정·초기화된 계정, 그리고 마이그레이션 시점에 123456을 쓰던 계정은 true.
+- **지금은 테스트 기간이라 꺼 둠**: `src/utils/password.ts`의 `PASSWORD_POLICY_ON = false`.
+  새 계정·초기화 비밀번호는 123456, 6자 이상이면 통과, 변경 요구 없음. manage-users 함수는 이전 버전을 그대로 둔다.
+- 켜면: 관리자가 계정을 만들거나 초기화할 때 임시 비밀번호(10자)를 만들어 한 번 보여 준다.
+  기준은 8자 이상, 흔한 값·같은 글자 반복·아이디 포함 금지 (앱과 manage-users 함수 동일).
+- `profiles.must_change_password` — true면 로그인·앱 시작 때 비밀번호 변경 창을 띄운다.
+  새 manage-users 함수는 새 계정·초기화된 계정에 true를 넣는다.
   앱을 켜거나 로그인할 때 비밀번호 변경 창을 띄운다. 실측 도중에 바뀐 값은 다음에 앱을 켤 때 묻는다(입력 보호).
 - 본인 비밀번호 변경: 상단 열쇠 버튼. 현재 비밀번호 확인 후 변경.
+
+### 정식 배포 때 할 일
+1. `PASSWORD_POLICY_ON = true`로 바꾸고 버전을 올려 앱을 배포한다.
+2. manage-users 함수를 배포한다 (`supabase functions deploy manage-users`).
+3. Supabase SQL Editor에서 아직 123456을 쓰는 계정에 변경을 요구한다:
+   ```sql
+   update public.profiles p set must_change_password = true
+   from auth.users u where u.id = p.id and u.encrypted_password = extensions.crypt('123456', u.encrypted_password);
+   ```
 
 ## 6. 입력 보존
 - 입력 창의 내용은 바뀔 때마다 기기(Dexie `drafts` 테이블)에 임시 저장한다(`src/lib/drafts.ts`). 앱이 꺼지거나,

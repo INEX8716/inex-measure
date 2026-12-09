@@ -13,13 +13,13 @@ test('접수 필터: 접수대기에는 작성중·수정허용이 섞이지 않
 })
 
 test('비밀번호: 짧거나 쉬운 값은 거부하고 임시 비밀번호는 통과한다', () => {
-  assert.ok(passwordProblem('123456'))
-  assert.ok(passwordProblem('12345678'))
-  assert.ok(passwordProblem('field01!!', 'field01'))
+  assert.ok(passwordProblem('123456', '', true))
+  assert.ok(passwordProblem('12345678', '', true))
+  assert.ok(passwordProblem('field01!!', 'field01', true))
   for (let i = 0; i < 50; i++) {
-    const temp = generateTempPassword()
+    const temp = generateTempPassword(true)
     assert.equal(temp.length, 10)
-    assert.equal(passwordProblem(temp, 'field01'), null)
+    assert.equal(passwordProblem(temp, 'field01', true), null)
   }
 })
 
@@ -117,4 +117,10 @@ test('뒤로가기: 창을 닫으며 다른 화면으로 옮겼으면 되돌리�
   close()
   b.settle()
   assert.equal(b.entries.length, 3)
+})
+
+test('테스트 기간: 123456을 그대로 쓴다', () => {
+  assert.equal(passwordProblem('123456', 'field01', false), null)
+  assert.ok(passwordProblem('12345', '', false))
+  assert.equal(generateTempPassword(false), '123456')
 })
