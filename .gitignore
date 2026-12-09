@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Antigravity 작업 지시서·보고서
+.agent/tasks/
+.agent/reports/
