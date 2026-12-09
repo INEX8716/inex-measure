@@ -27,7 +27,7 @@ export function InstallButton({ variant }: { variant: 'login' | 'header' }) {
         className={
           variant === 'login'
             ? 'flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-indigo-600 bg-white text-sm font-extrabold text-indigo-600 hover:bg-indigo-50'
-            : 'flex shrink-0 items-center gap-1 rounded-lg border border-indigo-600 bg-indigo-600 px-2 py-1.5 text-xs font-extrabold whitespace-nowrap text-white hover:border-indigo-500 hover:bg-indigo-500'
+            : 'hidden shrink-0 sm:flex items-center gap-1 rounded-lg border border-indigo-600 bg-indigo-600 px-2 py-1.5 text-xs font-extrabold whitespace-nowrap text-white hover:border-indigo-500 hover:bg-indigo-500'
         }
       >
         <Download className={variant === 'login' ? 'h-4 w-4' : 'h-3.5 w-3.5'} />
