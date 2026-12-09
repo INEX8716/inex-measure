@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { AlertCircle, LogIn, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider.tsx'
+import { InstallButton } from '../components/InstallButton.tsx'
 
 export function LoginScreen() {
   const { login } = useAuth()
@@ -83,6 +84,8 @@ export function LoginScreen() {
             <LogIn className="h-4 w-4" />
             {submitting ? '로그인 중...' : '로그인'}
           </button>
+
+          <InstallButton variant="login" />
 
           <p className="pt-2 text-center text-[11px] font-semibold text-slate-400">
             영문 아이디만 입력합니다. 계정 발급은 총괄 관리자의 ID·권한 관리에서 진행합니다.

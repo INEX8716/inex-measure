@@ -1,5 +1,6 @@
 import { LogOut, Monitor, Smartphone, Users } from 'lucide-react'
 import type { AppRoute } from '../lib/routes.ts'
+import { InstallButton } from './InstallButton.tsx'
 import { SyncButton } from './SyncButton.tsx'
 import { VersionButton } from './VersionButton.tsx'
 import { ROLE_META, type Profile } from '../types/profile.ts'
@@ -78,6 +79,7 @@ export function AppHeader({ profile, route, onNavigate, onLogout }: AppHeaderPro
         )}
 
         <div className="flex items-center gap-1.5">
+        <InstallButton variant="header" />
         <VersionButton />
         <SyncButton />
         <button
